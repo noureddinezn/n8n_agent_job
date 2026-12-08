@@ -5,6 +5,7 @@ on:
     branches: [main]
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -37,3 +38,64 @@ jobs:
         with:
           deno-version: v2.9.3
       - run: deno test --allow-env supabase/functions
+
+  containers:
+    name: ARM64 container smoke test
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    env:
+      VITE_SUPABASE_URL: https://staging.example.invalid
+      VITE_SUPABASE_ANON_KEY: ci-public-placeholder
+      N8N_DB_PASSWORD: ci-disposable-db-password
+      N8N_ENCRYPTION_KEY: ci-disposable-encryption-key
+      N8N_RUNNERS_AUTH_TOKEN: ci-disposable-runner-token
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - run: docker compose up -d --build --wait --wait-timeout 240
+      - name: Verify the frontend and n8n
+        run: |
+          curl --fail --silent --show-error http://127.0.0.1:8082/healthz
+          curl --fail --silent --show-error http://127.0.0.1:8082/dashboard | grep -q 'id="root"'
+          curl --fail --silent --show-error http://127.0.0.1:5679/healthz/readiness
+          status=$(curl --silent --show-error --output /tmp/jobagent-onboarding.json --write-out '%{http_code}' -X POST http://127.0.0.1:8082/api/onboarding)
+          test "$status" = 404
+          jq -e '.code == 404' /tmp/jobagent-onboarding.json
+      - name: Collect logs after failures
+        if: failure()
+        run: docker compose logs --tail=80
+      - name: Remove the disposable test stack
+        if: always()
+        run: docker compose down -v
+
+  deploy-staging:
+    name: Deploy checked commit to VPS staging
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [frontend, edge-functions, containers]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: staging
+    concurrency: jobagent-vps-staging
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Ship release and start staging
+        env:
+          VPS_HOST: ${{ vars.VPS_HOST }}
+          VPS_USER: ${{ vars.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$VPS_HOST"
+          test -n "$VPS_USER"
+          test -n "$VPS_SSH_KEY"
+          test -n "$VPS_KNOWN_HOSTS"
+          umask 077
+          mkdir -p "$HOME/.ssh"
+          printf '%s\n' "$VPS_SSH_KEY" > "$HOME/.ssh/jobagent"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          ssh_args=(-i "$HOME/.ssh/jobagent" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes)
+          target="$VPS_USER@$VPS_HOST"
+          release="jobagent/releases/$GITHUB_SHA"
+          ssh "${ssh_args[@]}" -- "$target" "test -s ~/jobagent/.env && mkdir -p ~/$release"
+          git archive "$GITHUB_SHA" | ssh "${ssh_args[@]}" -- "$target" "tar -x -C ~/$release"
+          ssh "${ssh_args[@]}" -- "$target" "cd ~/$release && docker compose --env-file ~/jobagent/.env up -d --build --wait --wait-timeout 240"

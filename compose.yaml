@@ -1,0 +1,125 @@
+name: jobagent-staging
+
+x-n8n: &n8n
+  image: jobagent-n8n:${N8N_VERSION:-3.4.3}
+  restart: unless-stopped
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  environment: &n8n-env
+    DB_TYPE: postgresdb
+    DB_POSTGRESDB_HOST: postgres
+    DB_POSTGRESDB_DATABASE: n8n
+    DB_POSTGRESDB_USER: n8n
+    DB_POSTGRESDB_PASSWORD: ${N8N_DB_PASSWORD:?Set N8N_DB_PASSWORD in the VPS environment file}
+    EXECUTIONS_MODE: queue
+    QUEUE_BULL_REDIS_HOST: redis
+    N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?Set a stable N8N_ENCRYPTION_KEY}
+    N8N_RUNNERS_MODE: external
+    N8N_RUNNERS_AUTH_TOKEN: ${N8N_RUNNERS_AUTH_TOKEN:?Set N8N_RUNNERS_AUTH_TOKEN}
+    OFFLOAD_MANUAL_EXECUTIONS_TO_WORKERS: "true"
+    N8N_EDITOR_BASE_URL: ${N8N_EDITOR_BASE_URL:-http://127.0.0.1:5679}
+    N8N_WEBHOOK_URL: ${N8N_WEBHOOK_URL:-http://127.0.0.1:5679/}
+    N8N_SECURE_COOKIE: ${N8N_SECURE_COOKIE:-false}
+    GENERIC_TIMEZONE: Africa/Casablanca
+    N8N_DIAGNOSTICS_ENABLED: "false"
+    EXECUTIONS_DATA_PRUNE: "true"
+    EXECUTIONS_DATA_MAX_AGE: "168"
+
+services:
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_SUPABASE_URL: ${VITE_SUPABASE_URL:?Set the staging VITE_SUPABASE_URL}
+        VITE_SUPABASE_ANON_KEY: ${VITE_SUPABASE_ANON_KEY:?Set the staging public Supabase key}
+    restart: unless-stopped
+    depends_on:
+      - n8n
+    environment:
+      N8N_ONBOARDING_PATH: ${N8N_ONBOARDING_PATH:-onboarding}
+    ports:
+      - "127.0.0.1:${JOBAGENT_FRONTEND_PORT:-8082}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  n8n:
+    <<: *n8n
+    build:
+      context: ./docker/n8n
+      args:
+        N8N_VERSION: ${N8N_VERSION:-3.4.3}
+    pull_policy: build
+    ports:
+      - "127.0.0.1:${JOBAGENT_N8N_PORT:-5679}:5678"
+    volumes:
+      - n8n_data:/home/node/.n8n
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5678/healthz/readiness').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+
+  worker:
+    <<: *n8n
+    command: ["worker", "--concurrency=2"]
+    pull_policy: never
+    depends_on:
+      n8n:
+        condition: service_healthy
+    environment:
+      <<: *n8n-env
+      N8N_RUNNERS_BROKER_LISTEN_ADDRESS: 0.0.0.0
+      QUEUE_HEALTH_CHECK_ACTIVE: "true"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5678/healthz/readiness').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 18
+
+  runners:
+    image: n8nio/runners:${N8N_VERSION:-3.4.3}
+    restart: unless-stopped
+    depends_on:
+      worker:
+        condition: service_healthy
+    environment:
+      N8N_RUNNERS_TASK_BROKER_URI: http://worker:5679
+      N8N_RUNNERS_AUTH_TOKEN: ${N8N_RUNNERS_AUTH_TOKEN:?Set N8N_RUNNERS_AUTH_TOKEN}
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: n8n
+      POSTGRES_USER: n8n
+      POSTGRES_PASSWORD: ${N8N_DB_PASSWORD:?Set N8N_DB_PASSWORD in the VPS environment file}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "n8n", "-d", "n8n"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+volumes:
+  n8n_data:
+  postgres_data:
+  redis_data:
