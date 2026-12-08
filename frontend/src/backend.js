@@ -28,6 +28,9 @@ const profileFields = [
 const phase1Fields = ['auto_apply_enabled', 'auto_apply_min_score']
 const phase2Fields = ['spontaneous_search_queries', 'follow_up_enabled', 'follow_up_delay_days', 'max_follow_ups']
 const optionalProfileFields = [
+  ['role', 'account_status'],
+  ['agent_activation_pending'],
+  ['auto_send'],
   ['github_url', 'linkedin_url', 'portfolio_url'],
   phase1Fields,
   ['avatar_url', 'job_title', 'whatsapp_number', 'instagram_url'],
@@ -48,10 +51,11 @@ export function supportsOutreach(profile) {
 
 const applicationFields = [
   'id', 'job_title', 'company_name', 'source', 'match_score', 'status',
-  'job_url', 'match_reasoning', 'recruiter_email', 'email_body', 'created_at', 'sent_at', 'followup_count',
+  'job_url', 'company_website', 'match_reasoning', 'recruiter_email', 'email_body', 'created_at', 'sent_at', 'followup_count',
 ].join(',')
+const applicationExportFields = 'id,company_name,job_title,status,recruiter_email,source,match_score,sent_at,created_at,email_subject,email_body'
 
-const leadFields = 'id,user_id,company_name,company_website,recruiter_email,region,source,status,sent_at,created_at,job_title,job_url,job_description'
+const leadFields = 'id,user_id,company_name,company_website,recruiter_email,region,source,status,sent_at,created_at,job_title,job_url,job_description,match_score'
 
 const pageSize = 12
 
@@ -73,16 +77,71 @@ export async function fetchProfile(userId, signal) {
   }
 }
 
+const adminErrors = {
+  unauthorized: 'Sign in again to manage users.',
+  forbidden_admin_only: 'Admin access required',
+  user_not_found: 'This user no longer exists. Refresh the list and try again.',
+  user_delete_failed: 'Supabase could not delete this user. If they own Storage objects, remove or reassign those objects before retrying.',
+  invalid_profile_field: 'One or more profile values are invalid.',
+  cannot_restrict_own_admin_account: 'You cannot restrict your own admin account.',
+  cannot_delete_own_admin_account: 'You cannot delete your own admin account.',
+}
+
+async function adminRequest(method, { params, body, signal } = {}) {
+  const { data, error } = await supabase.auth.getSession()
+  if (error || !data.session?.access_token) throw new Error(adminErrors.unauthorized)
+  const url = new URL('/functions/v1/admin-users', supabaseUrl)
+  if (params) url.search = params.toString()
+  const response = await fetch(url, {
+    method, signal,
+    headers: {
+      Authorization: 'Bearer ' + data.session.access_token,
+      apikey: supabaseKey,
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  const result = await response.json().catch(() => null)
+  if (!response.ok || result?.ok !== true) {
+    const message = response.status === 403 ? adminErrors.forbidden_admin_only
+      : response.status === 401 ? adminErrors.unauthorized
+      : response.status === 404 && result?.error !== 'user_not_found' ? 'The admin service is unavailable.'
+      : adminErrors[result?.error] ?? 'The admin request failed. Try again.'
+    throw Object.assign(new Error(message), { status: response.status })
+  }
+  return result
+}
+
+export function fetchAdminUsers({ search = '', status = '', offset = 0, includeSummary = false } = {}, signal) {
+  const params = new URLSearchParams({ offset: String(offset) })
+  if (search.trim()) params.set('search', search.trim())
+  if (status) params.set('status', status)
+  if (includeSummary) params.set('summary', 'true')
+  return adminRequest('GET', { params, signal })
+}
+
+export function updateAdminUser(userId, payload) {
+  return adminRequest('PATCH', { body: { ...payload, id: userId } })
+}
+
+export function deleteAdminUser(userId) {
+  return adminRequest('DELETE', { body: { id: userId } })
+}
+
+function applicationsQuery(userId, fields, { statuses, sort }) {
+  let query = supabase.schema('public').from('job_applications').select(fields).eq('user_id', userId)
+
+  if (statuses.length === 1) query = query.eq('status', statuses[0])
+  if (statuses.length > 1) query = query.in('status', statuses)
+  if (sort === 'score') query = query.order('match_score', { ascending: false, nullsFirst: false })
+
+  return query.order('created_at', { ascending: false }).order('id', { ascending: false })
+}
+
 export async function fetchApplications(userId, { statuses, sort, page }, signal) {
   function read(fields) {
-    let query = supabase.schema('public').from('job_applications').select(fields).eq('user_id', userId)
-
-    if (statuses.length === 1) query = query.eq('status', statuses[0])
-    if (statuses.length > 1) query = query.in('status', statuses)
-    if (sort === 'score') query = query.order('match_score', { ascending: false, nullsFirst: false })
-
     const offset = page * pageSize
-    return query.order('created_at', { ascending: false }).order('id', { ascending: false })
+    return applicationsQuery(userId, fields, { statuses, sort })
       .range(offset, offset + pageSize).abortSignal(signal)
   }
 
@@ -94,13 +153,83 @@ export async function fetchApplications(userId, { statuses, sort, page }, signal
   return { jobs: data.slice(0, pageSize), hasNext: data.length > pageSize }
 }
 
+export async function fetchApplicationsForExport(userId, filters) {
+  const jobs = []
+  const batchSize = 250
+  let fields = applicationExportFields
+  for (let offset = 0; ; offset += batchSize) {
+    const read = () => applicationsQuery(userId, fields, filters).range(offset, offset + batchSize - 1)
+    let { data, error } = await read()
+    if (error?.code === '42703' && error.message?.includes('email_subject') && fields.includes('email_subject')) {
+      fields = fields.replace(',email_subject', '')
+      const fallback = await read()
+      data = fallback.data
+      error = fallback.error
+    }
+    if (error) throw error
+    jobs.push(...data)
+    if (data.length < batchSize) return jobs
+  }
+}
+
 export async function fetchLeads(userId, signal) {
-  let query = supabase.schema('public').from('job_applications').select(leadFields)
-    .eq('user_id', userId).order('created_at', { ascending: false }).order('id', { ascending: false })
+  const leads = []
+  const batchSize = 500
+  for (let offset = 0; ; offset += batchSize) {
+    let query = supabase.schema('public').from('job_applications').select(leadFields)
+      .eq('user_id', userId).order('created_at', { ascending: false }).order('id', { ascending: false })
+      .range(offset, offset + batchSize - 1)
+    if (signal) query = query.abortSignal(signal)
+    const { data, error } = await query
+    if (error) throw error
+    leads.push(...data)
+    if (data.length < batchSize) return leads
+  }
+}
+
+export async function fetchRecentCompanies(signal) {
+  let query = supabase.schema('public').from('companies')
+    .select('id,name,email,city,location,industry')
+    .order('created_at', { ascending: false, nullsFirst: false })
+    .order('id', { ascending: false }).limit(20)
   if (signal) query = query.abortSignal(signal)
   const { data, error } = await query
   if (error) throw error
   return data
+}
+
+export async function importCompanies(rows) {
+  const batchSize = 500
+  const summary = { ok: true, received: 0, imported: 0, skipped: 0, errors: [] }
+  let userId
+  try {
+    for (let offset = 0; offset < rows.length; offset += batchSize) {
+      const { data: { session }, error: sessionError } = await supabase.auth.getSession()
+      if (sessionError || !session?.access_token || (userId && userId !== session.user.id)) {
+        throw new Error('Sign in again to import companies.')
+      }
+      userId = session.user.id
+      const batch = rows.slice(offset, offset + batchSize)
+      const { data, error } = await supabase.functions.invoke('companies-import', {
+        headers: { Authorization: 'Bearer ' + session.access_token },
+        body: { rows: batch },
+      })
+      if (error?.context?.status === 401) throw new Error('Sign in again to import companies.')
+      if (error || data?.ok !== true || data.received !== batch.length ||
+          !Number.isInteger(data.imported) || data.imported < 0 || data.imported > batch.length ||
+          data.skipped !== batch.length - data.imported || !Array.isArray(data.errors)) {
+        throw new Error('The company import could not be completed. Try again.')
+      }
+      summary.received += data.received
+      summary.imported += data.imported
+      summary.skipped += data.skipped
+      summary.errors.push(...data.errors.map(({ row, reason }) => ({ row: offset + row, reason })))
+    }
+  } catch (error) {
+    error.partialResult = summary
+    throw error
+  }
+  return summary
 }
 
 export async function importLeads(userId, leads) {
@@ -118,8 +247,15 @@ export async function importLeads(userId, leads) {
       status: 'pending_approval',
     })), { onConflict: 'user_id,lower(recruiter_email)', ignoreDuplicates: true })
     .select('id')
-  if (error) throw error
+  if (error) throw applicationWriteError(error)
   return data.length
+}
+
+function applicationWriteError(error) {
+  const duplicateEmail = error.code === '23505' ||
+    [error.constraint, error.message, error.details, error.hint]
+      .some((value) => typeof value === 'string' && value.includes('job_applications_user_email_unique'))
+  return duplicateEmail ? new Error('You already applied to this email address.', { cause: error }) : error
 }
 
 export async function updateApplication(userId, job, changes) {
@@ -134,7 +270,7 @@ export async function updateApplication(userId, job, changes) {
   if (error?.code === '23514' && changes.status) {
     throw new Error('The database rejected this job status. Refresh the list and try again.')
   }
-  if (error) throw error
+  if (error) throw applicationWriteError(error)
   if (!data) throw new Error('This application changed or is unavailable. Refresh Job Matches and try again.')
   return data
 }

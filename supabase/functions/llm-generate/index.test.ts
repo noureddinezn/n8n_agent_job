@@ -6,7 +6,12 @@ const providerKeys = ["GEMINI", "OPENROUTER", "NVIDIA", "OPENAI"];
 const envNames = [
   "SUPABASE_SERVICE_ROLE_KEY",
   "LLM_PROVIDER_TIMEOUT_MS",
-  ...providerKeys.flatMap((name) => [name + "_API_KEY", name + "_MODEL"]),
+  "LLM_SHARED_LIMITS_ENABLED",
+  "LLM_PRIMARY_PROVIDER",
+  "SUPABASE_URL",
+  ...providerKeys.flatMap((
+    name,
+  ) => [name + "_API_KEY", name + "_MODEL", name + "_REQUESTS_PER_MINUTE"]),
 ];
 const prompt = { prompt: "Draft a short introduction." };
 let clockMs = 0;
@@ -344,4 +349,150 @@ test("falls back after a timeout, empty content, and invalid JSON", {
         : "{}",
     ),
   );
+});
+
+test(
+  "job matches fall back on truncated or incomplete replies and preserve reported usage",
+  {
+    GEMINI_API_KEY: "gemini",
+    NVIDIA_API_KEY: "nvidia",
+    OPENAI_API_KEY: "openai",
+  },
+  async () => {
+    const response = await post({
+      ...prompt,
+      response_format: "json",
+      response_schema: "job_match",
+    });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.provider, "openai");
+    assert.deepEqual(
+      result.attempts.map((attempt: { error?: string }) => attempt.error),
+      [
+        "truncated_output",
+        "invalid_job_match",
+        undefined,
+      ],
+    );
+    assert.deepEqual(result.attempts[0].usage, { total_tokens: 80 });
+    assert.deepEqual(result.usage, {
+      input_tokens: 15,
+      output_tokens: 25,
+      total_tokens: 40,
+    });
+    assert.deepEqual(JSON.parse(result.content), {
+      match_score: 65,
+      match_reason: "Relevant skills",
+      cover_letter: "Bonjour",
+      recruiter_email: null,
+    });
+  },
+  (url, init) => {
+    const host = new URL(String(url)).hostname;
+    const body = JSON.parse(String(init?.body));
+    if (host === "generativelanguage.googleapis.com") {
+      assert.ok(body.generationConfig.responseJsonSchema);
+      return Promise.resolve(Response.json({
+        candidates: [{
+          finishReason: "MAX_TOKENS",
+          content: { parts: [{ text: "{}" }] },
+        }],
+        usageMetadata: { totalTokenCount: 80 },
+      }));
+    }
+    if (host === "integrate.api.nvidia.com") {
+      return Promise.resolve(chat('{"match_score":65}'));
+    }
+    assert.equal(body.response_format.type, "json_schema");
+    return Promise.resolve(Response.json({
+      choices: [{
+        message: {
+          content:
+            '{"match_score":65,"match_reason":"Relevant skills","cover_letter":"Bonjour","recruiter_email":null}',
+        },
+      }],
+      usage: { prompt_tokens: 15, completion_tokens: 25, total_tokens: 40 },
+    }));
+  },
+);
+
+test("rejects unsupported or non-JSON response schemas", {}, async () => {
+  for (
+    const body of [
+      { ...prompt, response_format: "json", response_schema: "unknown" },
+      { ...prompt, response_format: "text", response_schema: "job_match" },
+    ]
+  ) {
+    assert.equal((await post(body)).status, 400);
+  }
+}, () => Promise.reject(new Error("Unexpected provider call")));
+
+test(
+  "shares a provider cooldown, falls back, and returns Retry-After when both are blocked",
+  {
+    LLM_SHARED_LIMITS_ENABLED: "true",
+    LLM_PRIMARY_PROVIDER: "nvidia",
+    SUPABASE_URL: "https://staging.example.invalid",
+    GEMINI_API_KEY: "fixture",
+    NVIDIA_API_KEY: "fixture",
+  },
+  async () => {
+    const first = await post(prompt);
+    assert.equal(first.status, 200);
+    assert.equal((await first.json()).provider, "gemini");
+    const second = await post(prompt);
+    assert.equal(second.status, 429);
+    assert.equal(second.headers.get("Retry-After"), "5");
+    assert.equal((await second.json()).error, "providers_rate_limited");
+  },
+  (() => {
+    const blocked = new Map<string, number>();
+    return (url, init) => {
+      const target = String(url);
+      if (target.includes("/rpc/")) {
+        const body = JSON.parse(String(init?.body));
+        if (target.endsWith("cooldown_llm_provider")) {
+          assert.equal(body.p_seconds, 17);
+          blocked.set(body.p_provider, body.p_seconds);
+          return Promise.resolve(new Response(null, { status: 204 }));
+        }
+        if (body.p_provider === "gemini") {
+          assert.equal(body.p_interval_ms, 5000);
+          const delay = blocked.get("gemini") ?? 0;
+          blocked.set("gemini", 5);
+          return Promise.resolve(Response.json(delay));
+        }
+        return Promise.resolve(
+          Response.json(blocked.get(body.p_provider) ?? 0),
+        );
+      }
+      if (target.includes("nvidia.com")) {
+        assert.equal(blocked.has("nvidia"), false);
+        return Promise.resolve(
+          new Response(null, { status: 429, headers: { "Retry-After": "17" } }),
+        );
+      }
+      return Promise.resolve(Response.json({
+        candidates: [{ content: { parts: [{ text: "fixture output" }] } }],
+      }));
+    };
+  })(),
+);
+
+test("fails closed when shared pacing storage is unavailable", {
+  LLM_SHARED_LIMITS_ENABLED: "true",
+  SUPABASE_URL: "https://staging.example.invalid",
+  GEMINI_API_KEY: "fixture",
+}, async () => {
+  const response = await post(prompt);
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get("Retry-After"), "5");
+  assert.equal((await response.json()).error, "pacing_unavailable");
+}, (url) => {
+  assert.match(
+    String(url),
+    /staging\.example\.invalid\/rest\/v1\/rpc\/claim_llm_provider/,
+  );
+  return Promise.resolve(new Response(null, { status: 503 }));
 });

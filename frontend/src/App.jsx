@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { FileText, ScanText, Sparkles } from 'lucide-react'
-import { Link, Navigate, Route, Routes } from 'react-router-dom'
+import { FileText, ScanText, Sparkles } from './Icons.jsx'
+import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { supabase } from './backend.js'
 import Brand from './Brand.jsx'
+import PublicPage from './PublicPage.jsx'
 
 const Dashboard = lazy(() => import('./Dashboard.jsx'))
 
@@ -100,6 +101,7 @@ function AuthPage({ mode }) {
 
 export default function App() {
   const [session, setSession] = useState(undefined)
+  const { pathname } = useLocation()
 
   useEffect(() => {
     if (!supabase) return undefined
@@ -108,6 +110,10 @@ export default function App() {
     })
     return () => subscription.unsubscribe()
   }, [])
+
+  if (pathname === '/' || pathname === '/privacy') {
+    return <PublicPage privacy={pathname === '/privacy'} signedIn={Boolean(session)} />
+  }
 
   if (!supabase) {
     return (
@@ -127,11 +133,11 @@ export default function App() {
     <Routes>
       <Route path="/login" element={session ? <Navigate to="/dashboard" replace /> : <AuthPage key="login" mode="login" />} />
       <Route path="/signup" element={session ? <Navigate to="/dashboard" replace /> : <AuthPage key="signup" mode="signup" />} />
-      <Route path="/dashboard" element={session
+      {['/dashboard', '/settings'].map((path) => <Route key={path} path={path} element={session
         ? <Suspense fallback={<main className="standalone-state" role="status"><Brand /><p>Loading your dashboard…</p></main>}>
           <Dashboard key={session.user.id} session={session} />
         </Suspense>
-        : <Navigate to="/login" replace />} />
+        : <Navigate to="/login" replace />} />)}
       <Route path="*" element={<Navigate to={session ? '/dashboard' : '/login'} replace />} />
     </Routes>
   )

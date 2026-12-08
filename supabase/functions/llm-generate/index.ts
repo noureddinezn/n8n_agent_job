@@ -12,6 +12,7 @@ function parseOptions(value: unknown): GenerationOptions | null {
     temperature,
     max_tokens,
     response_format,
+    response_schema,
     timeout_ms,
   } = value as Record<string, unknown>;
   if (typeof prompt !== "string" || !prompt.trim()) return null;
@@ -31,6 +32,10 @@ function parseOptions(value: unknown): GenerationOptions | null {
     response_format !== "json"
   ) return null;
   if (
+    response_schema !== undefined &&
+    (response_schema !== "job_match" || response_format !== "json")
+  ) return null;
+  if (
     timeout_ms !== undefined &&
     (typeof timeout_ms !== "number" || !Number.isInteger(timeout_ms) ||
       timeout_ms < 1 || timeout_ms > 2_147_483_647)
@@ -42,6 +47,7 @@ function parseOptions(value: unknown): GenerationOptions | null {
     temperature,
     max_tokens,
     response_format,
+    response_schema,
     timeout_ms,
   };
 }
@@ -66,6 +72,12 @@ export async function handleRequest(req: Request): Promise<Response> {
     });
   }
   const result = await generateWithFallback(options, deadline);
+  if (!result.ok && result.retry_after_seconds !== undefined) {
+    return Response.json(result, {
+      status: result.error === "pacing_unavailable" ? 503 : 429,
+      headers: { "Retry-After": String(result.retry_after_seconds) },
+    });
+  }
   return Response.json(result, { status: result.ok ? 200 : 502 });
 }
 

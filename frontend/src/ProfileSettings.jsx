@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ContactRound, Mail, Upload } from 'lucide-react'
+import { ContactRound, Mail, Upload } from './Icons.jsx'
 import { avatarMediaType, profileStorageOrigin, updateAgentSettings, uploadProfileAvatar } from './backend.js'
 import { renderEmailSignature, signaturePhone, signatureWebUrl } from './emailSignature.js'
 
