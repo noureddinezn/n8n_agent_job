@@ -1,0 +1,30 @@
+server {
+    listen 80;
+    root /usr/share/nginx/html;
+
+    location = /healthz {
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    location = /api/onboarding {
+        client_max_body_size 8m;
+        resolver 127.0.0.11 valid=10s ipv6=off;
+        set $onboarding_upstream http://n8n:5678;
+        proxy_pass $onboarding_upstream/webhook/${N8N_ONBOARDING_PATH};
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 120s;
+    }
+
+    location ^~ /assets/ {
+        try_files $uri =404;
+        expires 1y;
+    }
+
+    location / {
+        add_header Cache-Control "no-cache";
+        try_files $uri $uri/ /index.html;
+    }
+}
