@@ -1,0 +1,13 @@
+import fs from 'node:fs';import os from 'node:os';import path from 'node:path';
+const cfg=fs.readFileSync(path.join(os.homedir(),'.codex','config.toml'),'utf8');const l=cfg.split(/\r?\n/).find(x=>x.trim().startsWith('N8N_API_KEY'));const key=l?.split('=').slice(1).join('=').trim().replace(/^['"]|['"]$/g,'');if(!key)throw Error('N8N_API_KEY missing');
+const u='http://localhost:5678/api/v1/workflows/guQVyCUGlkquK67v',h={'X-N8N-API-KEY':key,'Content-Type':'application/json'},d=path.join(process.cwd(),'n8n-workflows');
+const get=await fetch(u,{headers:h});if(!get.ok)throw Error('GET '+get.status+' '+await get.text());const w=await get.json();
+const names=['Expand Searches','Prepare Contacted Companies','Fetch Previously Contacted Companies','Fetch Cached Companies','Check Pool Coverage','Has Enough Cached Companies?','Scrape Google Maps with Apify','Skip Existing Company Leads','Upsert Companies Pool','Draft Spontaneous Application'];
+const ids=new Set(w.nodes.map(n=>n.name));for(const n of names)if(!ids.has(n))throw Error('Node missing '+n);
+const edge=(a,b,branch=0)=>{w.connections[a]??={main:[]};w.connections[a].main??=[];w.connections[a].main[branch]??=[];w.connections[a].main[branch]=w.connections[a].main[branch].filter(x=>x.node!==b);w.connections[a].main[branch].push({node:b,type:'main',index:0})};
+for(const [from,to] of Object.entries(w.connections))for(const out of to.main||[])for(let i=out.length-1;i>=0;i--)if(names.includes(from)&&names.includes(out[i].node))out.splice(i,1);
+edge('Expand Searches','Prepare Contacted Companies');edge('Prepare Contacted Companies','Fetch Previously Contacted Companies');edge('Fetch Previously Contacted Companies','Fetch Cached Companies');edge('Fetch Cached Companies','Check Pool Coverage');edge('Check Pool Coverage','Has Enough Cached Companies?');edge('Has Enough Cached Companies?','Draft Spontaneous Application',0);edge('Has Enough Cached Companies?','Scrape Google Maps with Apify',1);edge('Scrape Google Maps with Apify','Prepare Contacted Companies');
+const payload={name:w.name,nodes:w.nodes,connections:w.connections,settings:w.settings};
+const visiting=new Set(),visited=new Set();function visit(n){if(visiting.has(n))throw Error('Cycle detected at '+n);if(visited.has(n))return;visiting.add(n);for(const o of payload.connections[n]?.main||[])for(const e of o)visit(e.node);visiting.delete(n);visited.add(n)}for(const n of w.nodes)visit(n.name);
+fs.writeFileSync(path.join(d,'04_Spontaneous_Company_Scraper.json'),JSON.stringify(payload,null,2)+'\n');
+const put=await fetch(u,{method:'PUT',headers:h,body:JSON.stringify(payload)}),t=await put.text();console.log('PUT',put.status,put.statusText);if(!put.ok)throw Error(t);console.log('DAG verified; nodes',visited.size);
