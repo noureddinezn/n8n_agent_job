@@ -2,7 +2,7 @@
 
 [Open the workflow in local n8n](http://127.0.0.1:5678/workflow/YBEt1t7t9BjyomQJ)
 
-The workflow has a Manual Trigger and an hourly Schedule Trigger in `Africa/Casablanca`. All sends use the Gmail mailbox authorized on **Send Application Email**.
+The workflow has a Manual Trigger and separate two-minute schedules for approved applications and spreadsheet campaigns in `Africa/Casablanca`. Campaign delivery also honors the campaign interval, the platform minimum, and the daily quota in Supabase. The [pacing migration](../database/20261206_outreach_two_minute_pacing.sql) allows a minimum of two minutes. **Send via User Gmail** passes the application owner's ID to the `gmail-send` Edge Function, which sends from that user's connected Gmail.
 
 ## Inputs and database contract
 
@@ -15,9 +15,9 @@ The workflow has a Manual Trigger and an hourly Schedule Trigger in `Africa/Casa
 
 | Step | Behavior |
 | --- | --- |
-| Fetch active profiles | Page through active profiles and load `daily_email_limit` and `cv_file_url`. An empty profile result ends the run. |
+| Fetch active profiles | Read the service-only dispatch view for the current schedule. The view skips profiles without connected Gmail and ends the run when nobody has ready work. |
 | Apply the UTC quota | Use an exact Supabase count of previously sent applications within the current UTC day. Compute `max(0, daily_email_limit - sent_today)` and skip candidates for users at zero quota. |
-| Fetch candidates | Select approved rows with a populated recruiter email and no existing reservation. Order by highest match score and cap the result at the user's remaining quota. |
+| Fetch candidates | Select one approved row per profile per run, within the user's remaining quota, with a recipient email, a message and no existing reservation. Ordinary applications are ordered by match score. Campaign results come from a separate view with campaign pacing and pause checks. |
 | Prepare the message | Use the leading `Objet :` or `Subject:` line when present. Otherwise use `Application for <job title> - <company>`. Download the candidate's own PDF from private Storage and attach binary field `cv` to Gmail. When no path is saved, send without an attachment. If a saved PDF is unavailable or the path is outside the candidate's own folder, keep the application approved for retry and record the error. |
 | Reserve and send | Process one row at a time. A conditional update reserves the approved row in `sent_at`. Recheck the user's quota including outstanding reservations, release the reservation if the quota is full, then send through Gmail. Wait a randomly selected 45–120 seconds before advancing the loop. |
 | Finalize | After Gmail accepts a message, update the reserved row to `sent` with the send-attempt timestamp and save the Gmail thread and message IDs. Until the [Phase 2 migration](../database/20261204_phase2_outreach.sql) is applied, the sender saves the thread ID and status through a compatibility update. A failed attempt becomes `failed` so later runs skip that row. Definitive pre-send validation failures clear the reservation. If n8n reports that it cannot sign without a Gmail OAuth access token, clear the reservation, keep the row approved and record the credential error in the run summary. A provider error retains the quota reservation for that UTC day because delivery may be uncertain. |
@@ -35,7 +35,7 @@ Apply the [email signature migration](../database/20261204_email_signature.sql) 
 
 ## Retesting Gmail authorization
 
-Open **Send Application Email**, edit its Gmail credential, click **Sign in with Google** or **Reconnect**, complete consent, and save. In the dashboard, open **Job Matches**, select **Skipped**, open a test listing, enter a recipient you control and a non-empty draft, then click **Approve**. Run **Execute workflow** from the Manual Trigger. The manual run processes all eligible approved applications.
+Connect or reauthorize Gmail in the dashboard under **Profile & CV**. In **Job Matches**, open a test listing, enter a recipient you control and a non-empty draft, then click **Approve**. The two-minute schedule picks up the application automatically when the account is active and within quota.
 
 ## Validation
 

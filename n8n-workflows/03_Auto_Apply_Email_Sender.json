@@ -1,0 +1,3355 @@
+{
+  "id": "YBEt1t7t9BjyomQJ",
+  "name": "03_Auto_Apply_Email_Sender",
+  "description": null,
+  "active": true,
+  "activeVersionId": "94a85959-6fcd-4666-9cba-93efb67f110d",
+  "createdAt": "2026-12-03T18:25:01.142Z",
+  "updatedAt": "2026-12-05T20:38:13.655Z",
+  "isArchived": false,
+  "versionId": "94a85959-6fcd-4666-9cba-93efb67f110d",
+  "versionCounter": 11,
+  "sourceWorkflowId": null,
+  "triggerCount": 2,
+  "nodes": [
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000001",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -112
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000002",
+      "name": "Approved Applications (2 min)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        112
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000003",
+      "name": "Fetch Active Profiles",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "url": "={{ $json.campaign_dispatch === true ? \"https://ybwpvurretjeuaziytzi.supabase.co/rest/v1/outreach_dispatch_profiles\" : \"https://ybwpvurretjeuaziytzi.supabase.co/rest/v1/ready_application_profiles\" }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "is_active",
+              "value": "eq.true"
+            },
+            {
+              "name": "select",
+              "value": "={{ \"id,daily_email_limit,cv_file_url,full_name,email,github_url,linkedin_url,portfolio_url\" + ($json.campaign_dispatch === true ? \",campaign_dispatch\" : \"\") }}"
+            },
+            {
+              "name": "order",
+              "value": "id.asc"
+            },
+            {
+              "name": "limit",
+              "value": "500"
+            }
+          ]
+        },
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "parameters": {
+                "parameters": [
+                  {
+                    "name": "offset",
+                    "value": "={{ $pageCount * 500 }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !Array.isArray($response.body) || $response.body.length < 500 }}"
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "a8QfIVzKVgEv6pBx",
+          "name": "Job Matcher Supabase Service Key"
+        }
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000004",
+      "name": "Prepare Profile Quotas",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "jsCode": "function utcWindow(now) {\n  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));\n  const end = new Date(+start + 86400000);\n  return { day_start: start.toISOString(), day_end: end.toISOString() };\n}\nconst now = new Date();\nreturn $input.all().map(({ json: response }, item) => {\n  const json = $('Fetch Active Profiles').itemMatching(item).json;\n  const supplemental = Array.isArray(response.body) && response.body[0]?.id === json.id ? response.body[0] : {};\n  return {\n    json: {\n      user_id: json.id,\n      campaign_dispatch: json.campaign_dispatch === true,\n      cv_file_url: json.cv_file_url,\n      daily_email_limit: Number.isSafeInteger(json.daily_email_limit) ? Math.max(0, json.daily_email_limit) : 0,\n      signature: {\n        user_id: json.id,\n        full_name: json.full_name,\n        email: json.email,\n        github_url: json.github_url,\n        linkedin_url: json.linkedin_url,\n        portfolio_url: json.portfolio_url,\n        avatar_url: supplemental.avatar_url,\n        job_title: supplemental.job_title,\n        whatsapp_number: supplemental.whatsapp_number,\n        instagram_url: supplemental.instagram_url,\n      },\n      started_at: now.toISOString(),\n      ...utcWindow(now),\n    },\n    pairedItem: { item },\n  };\n});"
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000005",
+      "name": "Count Sent Today",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "onError": "continueRegularOutput",
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "url": "https://ybwpvurretjeuaziytzi.supabase.co/rest/v1/job_applications",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "user_id",
+              "value": "={{ 'eq.' + $json.user_id }}"
+            },
+            {
+              "name": "status",
+              "value": "not.in.(approved,failed)"
+            },
+            {
+              "name": "and",
+              "value": "={{ '(sent_at.gte.' + $json.day_start + ',sent_at.lt.' + $json.day_end + ')' }}"
+            },
+            {
+              "name": "select",
+              "value": "id"
+            },
+            {
+              "name": "limit",
+              "value": "1"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Prefer",
+              "value": "count=exact"
+            }
+          ]
+        },
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "a8QfIVzKVgEv6pBx",
+          "name": "Job Matcher Supabase Service Key"
+        }
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000006",
+      "name": "Build Quota Plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "jsCode": "function exactCount(response) {\n  const value = response.headers?.['content-range'] ?? response.headers?.['Content-Range'] ?? '';\n  const match = String(value).match(/\\/(\\d+)$/);\n  const total = match ? Number(match[1]) : NaN;\n  return !response.error && response.statusCode >= 200 && response.statusCode < 300 &&\n    Number.isSafeInteger(total) ? total : null;\n}\nconst profiles = $input.all().map(({ json }, index) => {\n  const profile = $('Prepare Profile Quotas').itemMatching(index).json;\n  const sent_today = exactCount(json);\n  return {\n    ...profile,\n    sent_today,\n    remaining_quota: sent_today === null ? 0 : Math.max(0, profile.daily_email_limit - sent_today),\n    fatal: sent_today === null ? 'Could not verify the sent count.' : null,\n  };\n});\nreturn [{ json: { profiles } }];"
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000007",
+      "name": "Expand Eligible Profiles",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const profiles = $input.first().json.profiles.filter((profile) => profile.remaining_quota > 0);\nreturn profiles.length ? profiles.map((json) => ({ json })) : [{ json: { remaining_quota: 0 } }];"
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000008",
+      "name": "Has Remaining Quota",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a6e3db7c-b31b-4668-9a3e-000000000008",
+              "leftValue": "={{ $json.remaining_quota > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000009",
+      "name": "Fetch Approved Applications",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "onError": "continueRegularOutput",
+      "position": [
+        1680,
+        0
+      ],
+      "parameters": {
+        "url": "={{ $json.campaign_dispatch === true ? \"https://ybwpvurretjeuaziytzi.supabase.co/rest/v1/outreach_dispatch_jobs\" : \"https://ybwpvurretjeuaziytzi.supabase.co/rest/v1/job_applications\" }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "user_id",
+              "value": "={{ 'eq.' + $json.user_id }}"
+            },
+            {
+              "name": "status",
+              "value": "eq.approved"
+            },
+            {
+              "name": "sent_at",
+              "value": "is.null"
+            },
+            {
+              "name": "and",
+              "value": "(recruiter_email.not.is.null,recruiter_email.neq.,email_body.not.is.null,email_body.neq.)"
+            },
+            {
+              "name": "select",
+              "value": "id,user_id,recruiter_email,email_body,job_title,company_name,match_score"
+            },
+            {
+              "name": "order",
+              "value": "match_score.desc.nullslast,created_at.asc,id.asc"
+            },
+            {
+              "name": "limit",
+              "value": "={{ Math.min(1, $json.remaining_quota) }}"
+            },
+            {
+              "name": "outreach_campaign_id",
+              "value": "={{ $json.campaign_dispatch === true ? \"not.is.null\" : \"is.null\" }}"
+            }
+          ]
+        },
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "a8QfIVzKVgEv6pBx",
+          "name": "Job Matcher Supabase Service Key"
+        }
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000010",
+      "name": "Build Application Plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1920,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const candidates = [];\nconst errors = [];\nfor (const [index, { json }] of $input.all().entries()) {\n  const profile = $('Expand Eligible Profiles').itemMatching(index).json;\n  if (json.error || !Array.isArray(json.body)) {\n    errors.push({ user_id: profile.user_id, message: 'Could not load approved applications.' });\n    continue;\n  }\n  for (const job of json.body.slice(0, profile.remaining_quota)) {\n    candidates.push({ profile, job });\n  }\n}\nreturn [{ json: { candidates, errors } }];"
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000011",
+      "name": "Has Applications",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2160,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a6e3db7c-b31b-4668-9a3e-000000000011",
+              "leftValue": "={{ $json.candidates.length > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000012",
+      "name": "Expand Applications",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2400,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return $input.first().json.candidates.map((json) => ({ json }));"
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000013",
+      "name": "Loop One Application",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        2640,
+        0
+      ],
+      "parameters": {
+        "options": {}
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000014",
+      "name": "Prepare Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2880,
+        128
+      ],
+      "parameters": {
+        "jsCode": "const socialIconBase = 'https://cdn.jsdelivr.net/gh/dmhendricks/signature-social-icons@45dca9e714773b6b9da4bfa5e0b5f71f91fcc709/icons/round-flat-filled/50px/'\nconst table = 'role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"'\nconst font = 'Arial,Helvetica,sans-serif'\n\nfunction signatureEscape(value) {\n  return String(value).replace(/[&<>\"']/g, (character) => ({\n    '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;',\n  })[character])\n}\n\nfunction signatureWebUrl(value) {\n  const text = typeof value === 'string' ? value.trim() : ''\n  return /^https?:\\/\\/[a-z0-9.-]+(?::[0-9]+)?(?:[/?#][^\\s<>\"'\\\\\\u0000-\\u001f]*)?$/i.test(text) ? text : ''\n}\n\nfunction signaturePhone(value) {\n  if (typeof value !== 'string' || !/^[+\\d\\s().-]+$/.test(value)) return ''\n  const compact = value.replace(/[\\s().-]/g, '').replace(/^(?:\\+|00)/, '')\n  return /^[1-9]\\d{7,14}$/.test(compact) ? compact : ''\n}\n\nfunction signatureAvatar(profile, { storageOrigin, previewAvatar }) {\n  if (typeof previewAvatar === 'string' && /^blob:[^\\s<>\"']+$/.test(previewAvatar)) return previewAvatar\n  const id = profile.id ?? profile.user_id\n  if (!storageOrigin || typeof id !== 'string' || !/^[\\da-f]{8}(?:-[\\da-f]{4}){3}-[\\da-f]{12}$/i.test(id)) return ''\n  const knownUrl = storageOrigin.replace(/\\/$/, '') + '/storage/v1/object/public/profile-avatars/' + id.toLowerCase() + '/avatar'\n  const url = signatureWebUrl(profile.avatar_url)\n  return url === knownUrl || (url.startsWith(knownUrl + '?v=') && /^\\d+$/.test(url.slice(knownUrl.length + 3))) ? url : ''\n}\n\nfunction signatureMailto(value) {\n  const email = typeof value === 'string' ? value.trim() : ''\n  if (!/^[A-Z0-9.!#$%&*+/=?^_{}|~-]+@[A-Z0-9-]+(?:\\.[A-Z0-9-]+)+$/i.test(email)) return ''\n  const split = email.lastIndexOf('@')\n  return 'mailto:' + encodeURIComponent(email.slice(0, split)) + email.slice(split)\n}\n\nfunction renderEmailSignature(profile = {}, options = {}) {\n  const name = typeof profile.full_name === 'string' ? profile.full_name.trim() : ''\n  const role = typeof profile.job_title === 'string' ? profile.job_title.trim() : ''\n  const portfolio = signatureWebUrl(profile.portfolio_url)\n  const mailto = signatureMailto(profile.email)\n  const avatar = signatureAvatar(profile, options)\n  const phone = signaturePhone(profile.whatsapp_number)\n  const socials = [\n    ['WhatsApp', 'whatsapp', phone ? 'https://wa.me/' + phone : ''],\n    ['Instagram', 'instagram', signatureWebUrl(profile.instagram_url)],\n    ['GitHub', 'github', signatureWebUrl(profile.github_url)],\n    ['LinkedIn', 'linkedin', signatureWebUrl(profile.linkedin_url)],\n  ].filter(([, , href]) => href)\n\n  if (!name && !role && !mailto && !portfolio && !socials.length && !avatar) return ''\n\n  const initials = name.split(/\\s+/).filter(Boolean).slice(0, 2).map((word) => Array.from(word)[0]).join('').toUpperCase()\n  const photo = avatar\n    ? `<img src=\"${signatureEscape(avatar)}\" alt=\"${signatureEscape(name ? name + ' profile photo' : 'Profile photo')}\" width=\"80\" height=\"80\" style=\"display:block;width:80px;height:80px;border:0;border-radius:50%;object-fit:cover;\" />`\n    : `<table ${table} width=\"80\" height=\"80\" style=\"width:80px;height:80px;border-radius:50%;background-color:#edf0f5;\"><tr><td align=\"center\" valign=\"middle\" style=\"font-family:${font};font-size:22px;font-weight:bold;color:#4b5563;\">${signatureEscape(initials)}</td></tr></table>`\n  const contact = [\n    mailto && `<a href=\"${signatureEscape(mailto)}\" style=\"color:#1155cc;text-decoration:underline;\">${signatureEscape(profile.email.trim())}</a>`,\n    portfolio && `<a href=\"${signatureEscape(portfolio)}\" style=\"color:#7c3f1d;font-weight:bold;text-decoration:none;\">Portfolio &rarr;</a>`,\n  ].filter(Boolean).join(' <span style=\"color:#6b7280;\">|</span> ')\n  const icons = socials.map(([label, icon, href]) =>\n    `<td style=\"padding:0 8px 0 0;\"><a href=\"${signatureEscape(href)}\" style=\"display:block;text-decoration:none;\"><img src=\"${socialIconBase}${icon}.png\" alt=\"${label}\" width=\"22\" height=\"22\" style=\"display:block;width:22px;height:22px;border:0;\" /></a></td>`\n  ).join('')\n\n  return `<table ${table} style=\"border-collapse:collapse;font-family:${font};\"><tr><td valign=\"middle\" width=\"80\" style=\"padding:0 14px 0 0;border-right:2px solid #d1d5db;\">${photo}</td><td valign=\"middle\" style=\"padding:0 0 0 14px;color:#000000;font-family:${font};\">${[\n    name && `<div style=\"margin:0 0 2px;color:#000000;font-size:16px;font-weight:bold;line-height:20px;\">${signatureEscape(name)}</div>`,\n    role && `<div style=\"margin:0 0 4px;color:#555555;font-size:14px;line-height:18px;\">${signatureEscape(role)}</div>`,\n    contact && `<div style=\"margin:0;color:#555555;font-size:13px;line-height:18px;overflow-wrap:anywhere;\">${contact}</div>`,\n    icons && `<table ${table} style=\"margin:8px 0 0;\"><tr>${icons}</tr></table>`,\n  ].filter(Boolean).join('')}</td></tr></table>`\n}\n\nfunction renderSignatureTextLine(line) {\n  return line.split(/(https?:\\/\\/[^\\s<>\"']+)/gi).map((segment, index) => {\n    if (index % 2 === 0) return signatureEscape(segment)\n    const url = signatureWebUrl(segment)\n    return url\n      ? `<a href=\"${signatureEscape(url)}\" style=\"color:#1155cc;text-decoration:underline;\">${signatureEscape(segment)}</a>`\n      : signatureEscape(segment)\n  }).join('')\n}\n\nfunction renderApplicationEmail(message, profile, options) {\n  const body = String(message ?? '').trim().split(/\\r?\\n[ \\t]*\\r?\\n+/).filter(Boolean).map((paragraph) =>\n    `<p style=\"margin:0 0 14px;font-family:${font};font-size:14px;line-height:21px;\">${paragraph.split(/\\r?\\n/).map(renderSignatureTextLine).join('<br />')}</p>`\n  ).join('')\n  const signature = renderEmailSignature(profile, options)\n  return body + (signature ? `<div style=\"margin:16px 0 0;\">${signature}</div>` : '')\n}\n\nconst { profile, job } = $input.first().json;\nconst raw = String(job.email_body ?? '').replace(/\\r\\n?/g, '\\n').trim();\nconst firstLine = raw.match(/^(?:Objet|Subject)[ \\t]*:[ \\t]*([^\\n]*)(?:\\n|$)/i);\nconst subject = (firstLine?.[1].trim() || ('Application for ' + job.job_title + ' - ' + job.company_name))\n  .replace(/[\\u0000-\\u001f\\u007f]+/g, ' ').trim();\nconst message = firstLine ? raw.slice(firstLine[0].length).trim() : raw;\nconst recipient = String(job.recruiter_email ?? '').trim();\nconst valid = /^[A-Z0-9.!#$%&'*+/=?^_{}|~-]+@[A-Z0-9-]+(?:\\.[A-Z0-9-]+)+$/i.test(recipient) && !!message;\n\nfunction storageUrl(value, userId) {\n  const base = 'https://ybwpvurretjeuaziytzi.supabase.co';\n  if (typeof value !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(userId)) return null;\n  const raw = value.trim();\n  const prefix = base + '/storage/v1/object/';\n  const expected = 'candidate-cvs/' + userId.toLowerCase() + '/cv.pdf';\n  const path = raw.startsWith(prefix)\n    ? raw.slice(prefix.length).replace(/^(?:public|sign|authenticated)\\//, '').split(/[?#]/, 1)[0]\n    : raw;\n  return path === expected ? prefix + 'authenticated/' + expected : null;\n}\n\nreturn [{ json: {\n  user_id: profile.user_id, job_id: job.id, limit: profile.daily_email_limit, campaign_dispatch: profile.campaign_dispatch === true,\n  recipient, subject, valid,\n  message_text: [message, [profile.signature?.full_name, profile.signature?.job_title, profile.signature?.email].filter(Boolean).join('\\n')].filter(Boolean).join('\\n\\n'),\n  message_html: valid ? renderApplicationEmail(message, profile.signature, { storageOrigin: \"https://ybwpvurretjeuaziytzi.supabase.co\" }) : '',\n  cv_requested: typeof profile.cv_file_url === 'string' && !!profile.cv_file_url.trim(),\n  storage_url: valid ? storageUrl(profile.cv_file_url, profile.user_id) : null,\n}, pairedItem: { item: 0 } }];"
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000015",
+      "name": "Has Storage CV",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3120,
+        128
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a6e3db7c-b31b-4668-9a3e-000000000015",
+              "leftValue": "={{ Boolean($json.storage_url) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000016",
+      "name": "Download CV PDF",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "onError": "continueRegularOutput",
+      "position": [
+        3360,
+        16
+      ],
+      "parameters": {
+        "url": "={{ $json.storage_url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "cv"
+            }
+          },
+          "timeout": 12000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "a8QfIVzKVgEv6pBx",
+          "name": "Job Matcher Supabase Service Key"
+        }
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000017",
+      "name": "Restore Email Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3600,
+        128
+      ],
+      "parameters": {
+        "jsCode": "function utcWindow(now) {\n  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));\n  const end = new Date(+start + 86400000);\n  return { day_start: start.toISOString(), day_end: end.toISOString() };\n}\nconst item = $input.first();\nconst email = $('Prepare Email').itemMatching(0).json;\nconst now = new Date();\nconst attachment = item.binary?.cv;\nconst mime = attachment?.mimeType?.toLowerCase();\nconst binary = attachment && !item.json.error &&\n  (mime === 'application/pdf' || (mime === 'application/octet-stream' && /\\.pdf$/i.test(email.storage_url ?? '')))\n  ? { cv: { ...attachment, fileName: 'CV.pdf', mimeType: 'application/pdf' } } : undefined;\nconst attachment_error = email.valid && email.cv_requested && !binary\n  ? 'Could not attach the saved CV PDF. Upload it again in the dashboard.' : null;\nreturn [{ json: { ...email, attachment_error, reserved_at: now.toISOString(), ...utcWindow(now) },\n  ...(binary ? { binary } : {}), pairedItem: { item: 0 } }];"
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000018",
+      "name": "Reserve Approved Application",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "onError": "continueRegularOutput",
+      "position": [
+        3840,
+        128
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "https://ybwpvurretjeuaziytzi.supabase.co/rest/v1/job_applications",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "id",
+              "value": "={{ 'eq.' + $json.job_id }}"
+            },
+            {
+              "name": "user_id",
+              "value": "={{ 'eq.' + $json.user_id }}"
+            },
+            {
+              "name": "status",
+              "value": "eq.approved"
+            },
+            {
+              "name": "sent_at",
+              "value": "is.null"
+            },
+            {
+              "name": "select",
+              "value": "id"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Prefer",
+              "value": "return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ sent_at: $json.reserved_at }) }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "a8QfIVzKVgEv6pBx",
+          "name": "Job Matcher Supabase Service Key"
+        }
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000019",
+      "name": "Interpret Application Claim",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4080,
+        128
+      ],
+      "parameters": {
+        "jsCode": "const result = $input.first().json;\nconst { json, binary } = $('Restore Email Context').itemMatching(0);\nconst error = result.error || !Array.isArray(result.body) || result.body.length > 1;\nreturn [{ json: {\n  ...json,\n  claimed: !error && result.body.length === 1,\n  fatal: error ? 'Could not reserve the application.' : null,\n}, ...(binary ? { binary } : {}), pairedItem: { item: 0 } }];"
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000020",
+      "name": "Reservation Acquired",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4320,
+        128
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a6e3db7c-b31b-4668-9a3e-000000000020",
+              "leftValue": "={{ $json.claimed }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000021",
+      "name": "Count Reserved Slots",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "onError": "continueRegularOutput",
+      "position": [
+        4560,
+        128
+      ],
+      "parameters": {
+        "url": "https://ybwpvurretjeuaziytzi.supabase.co/rest/v1/job_applications",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "user_id",
+              "value": "={{ 'eq.' + $json.user_id }}"
+            },
+            {
+              "name": "and",
+              "value": "={{ '(sent_at.gte.' + $json.day_start + ',sent_at.lt.' + $json.day_end + ')' }}"
+            },
+            {
+              "name": "select",
+              "value": "id"
+            },
+            {
+              "name": "limit",
+              "value": "1"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Prefer",
+              "value": "count=exact"
+            }
+          ]
+        },
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "a8QfIVzKVgEv6pBx",
+          "name": "Job Matcher Supabase Service Key"
+        }
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000022",
+      "name": "Assess Reserved Quota",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4800,
+        128
+      ],
+      "parameters": {
+        "jsCode": "function exactCount(response) {\n  const value = response.headers?.['content-range'] ?? response.headers?.['Content-Range'] ?? '';\n  const match = String(value).match(/\\/(\\d+)$/);\n  const total = match ? Number(match[1]) : NaN;\n  return !response.error && response.statusCode >= 200 && response.statusCode < 300 &&\n    Number.isSafeInteger(total) ? total : null;\n}\nconst count = exactCount($input.first().json);\nconst { json, binary } = $('Interpret Application Claim').itemMatching(0);\nconst inWindow = new Date().toISOString() < json.day_end;\nconst quotaOk = count !== null && count <= json.limit && inWindow;\nconst do_send = quotaOk && json.valid && !json.attachment_error;\nconst patch = !quotaOk || json.attachment_error ? { sent_at: null } : { status: 'failed', sent_at: null };\nreturn [{ json: {\n  ...json, do_send, patch,\n  fatal: count === null ? 'Could not recheck the reserved quota.' : quotaOk ? json.attachment_error : null,\n  delivery_failure: quotaOk && !json.valid && !json.attachment_error,\n}, ...(binary ? { binary } : {}), pairedItem: { item: 0 } }];"
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000023",
+      "name": "Ready to Send",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5040,
+        128
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a6e3db7c-b31b-4668-9a3e-000000000023",
+              "leftValue": "={{ $json.do_send }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000024",
+      "name": "Send via User Gmail",
+      "webhookId": "e3fe15ae-37c1-4588-8a37-19a66c7a2d69",
+      "notesInFlow": true,
+      "notes": "Select YOUR_EMAIL_CREDENTIAL_NAME (Gmail OAuth2) before running this workflow.",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "onError": "continueRegularOutput",
+      "position": [
+        5280,
+        16
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://ybwpvurretjeuaziytzi.supabase.co/functions/v1/gmail-send",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ user_id: $json.user_id, to: $json.recipient, subject: $json.subject, text: $json.message_text, html: $json.message_html }) }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpCustomAuth": {
+          "id": "hiShHf0zlIWXeles",
+          "name": "Workflow 03 Supabase Gmail Sender"
+        }
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000025",
+      "name": "Build Send Outcome",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5520,
+        16
+      ],
+      "parameters": {
+        "jsCode": "const http = $input.first().json;\nconst response = http.body ?? http;\nconst email = $('Assess Reserved Quota').itemMatching(0).json;\nconst sent = response.ok === true && !response.error && typeof response.id === 'string' && !!response.id;\nconst missingAccessToken = !sent && ([401, 404, 409].includes(http.statusCode) || response.error === 'gmail_authorization_required');\n\nreturn [{ json: {\n  ...email, sent,\n  delivery_failure: !sent && !missingAccessToken,\n  fatal: missingAccessToken ? 'The per-user Gmail sender is unavailable or the Gmail account needs to be connected.' : email.fatal,\n  patch: missingAccessToken\n    ? { sent_at: null }\n    : {\n        status: sent ? 'sent' : 'failed', sent_at: email.reserved_at,\n        ...(sent ? { gmail_message_id: response.id } : {}),\n        ...(sent && typeof response.threadId === 'string' && response.threadId ? { gmail_thread_id: response.threadId } : {}),\n      },\n}, pairedItem: { item: 0 } }];"
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000026",
+      "name": "Finalize Application Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "onError": "continueRegularOutput",
+      "position": [
+        5760,
+        128
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "https://ybwpvurretjeuaziytzi.supabase.co/rest/v1/job_applications",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "id",
+              "value": "={{ 'eq.' + $json.job_id }}"
+            },
+            {
+              "name": "user_id",
+              "value": "={{ 'eq.' + $json.user_id }}"
+            },
+            {
+              "name": "status",
+              "value": "eq.approved"
+            },
+            {
+              "name": "sent_at",
+              "value": "={{ 'eq.' + $json.reserved_at }}"
+            },
+            {
+              "name": "select",
+              "value": "id"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Prefer",
+              "value": "return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.patch) }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json",
+              "neverError": true
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "a8QfIVzKVgEv6pBx",
+          "name": "Job Matcher Supabase Service Key"
+        }
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000027",
+      "name": "Collect Delivery Outcome",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6000,
+        128
+      ],
+      "parameters": {
+        "jsCode": "const response = $input.first().json;\nconst gate = $('Assess Reserved Quota').itemMatching(0).json;\nconst email = gate.do_send ? $('Build Send Outcome').itemMatching(0).json : gate;\nconst updated = !response.error && Array.isArray(response.body) && response.body.length === 1;\nreturn [{ json: {\n  user_id: email.user_id, campaign_dispatch: email.campaign_dispatch,\n  sent: email.sent === true,\n  delivery_failure: email.delivery_failure === true,\n  fatal: updated ? email.fatal : 'Could not confirm the final application status.',\n}, pairedItem: { item: 0 } }];"
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000028",
+      "name": "Collect Unclaimed Outcome",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6000,
+        304
+      ],
+      "parameters": {
+        "jsCode": "const { user_id, fatal, campaign_dispatch } = $input.first().json;\nreturn [{ json: { user_id, fatal, campaign_dispatch, sent: false, delivery_failure: false }, pairedItem: { item: 0 } }];"
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000029",
+      "name": "Wait 45–120 Seconds",
+      "webhookId": "c86495ec-6694-444d-b36d-f27bf13c816c",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        6240,
+        208
+      ],
+      "parameters": {
+        "amount": "={{ $json.campaign_dispatch === true ? 1 : 45 + Math.floor(Math.random() * 76) }}",
+        "resume": "timeInterval",
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000030",
+      "name": "Build Run Summaries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2848,
+        -304
+      ],
+      "parameters": {
+        "jsCode": "const { profiles } = $('Build Quota Plan').first().json;\nconst byUser = new Map(profiles.map((profile) => [profile.user_id, {\n  profile, count: 0, failures: 0, errors: new Set(profile.fatal ? [profile.fatal] : []),\n}]));\nif ($('Build Application Plan').isExecuted) {\n  for (const { user_id, message } of $('Build Application Plan').first().json.errors) {\n    byUser.get(user_id)?.errors.add(message);\n  }\n}\nfor (const json of $input.first().json.outcomes ?? []) {\n  const user = byUser.get(json.user_id);\n  if (!user) continue;\n  if (json.sent) user.count++;\n  if (json.delivery_failure) user.failures++;\n  if (json.fatal) user.errors.add(json.fatal);\n}\n\nconst finished_at = new Date().toISOString();\nconst rows = [...byUser.values()].map(({ profile, count, failures, errors }) => ({\n  user_id: profile.user_id,\n  jobs_scraped: 0,\n  emails_sent: count,\n  status: errors.size ? 'failed' : 'completed',\n  started_at: profile.started_at,\n  finished_at,\n  error_message: [...errors, ...(failures ? [failures + ' application(s) failed to send.'] : [])].join(' ') || null,\n}));\nreturn [{ json: { rows } }];"
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000031",
+      "name": "Insert Run Summaries",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        3120,
+        -304
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://ybwpvurretjeuaziytzi.supabase.co/rest/v1/agent_runs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "select",
+              "value": "id,user_id,status,jobs_scraped,emails_sent,started_at,finished_at"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Prefer",
+              "value": "return=representation,missing=default"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.rows) }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "a8QfIVzKVgEv6pBx",
+          "name": "Job Matcher Supabase Service Key"
+        }
+      }
+    },
+    {
+      "id": "5fad739b-b7ed-4990-b893-000000000032",
+      "name": "Aggregate Delivery Outcomes",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        2704,
+        -208
+      ],
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "outcomes",
+        "options": {}
+      }
+    },
+    {
+      "id": "f0346674-48d5-47d5-95bc-ea51a4cfc9c9",
+      "name": "Fetch Signature Fields",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "onError": "continueRegularOutput",
+      "position": [
+        360,
+        -145
+      ],
+      "parameters": {
+        "url": "https://ybwpvurretjeuaziytzi.supabase.co/rest/v1/profiles",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "id",
+              "value": "={{ 'eq.' + $json.id }}"
+            },
+            {
+              "name": "select",
+              "value": "id,avatar_url,job_title,whatsapp_number,instagram_url"
+            },
+            {
+              "name": "limit",
+              "value": "1"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "a8QfIVzKVgEv6pBx",
+          "name": "Job Matcher Supabase Service Key"
+        }
+      }
+    },
+    {
+      "id": "d2c75fc4-9798-4310-b3f0-8c86ae9246b7",
+      "name": "Message ID Column Missing",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5880,
+        128
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "640a71c1-d47e-42c9-8aa2-aeec73efae32",
+              "leftValue": "={{ ['PGRST204', '42703'].includes($json.body?.code) && String($json.body?.message || '').includes('gmail_message_id') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c8f96715-cc71-45d2-9205-6db27a610412",
+      "name": "Finalize Before Phase 2 Migration",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "onError": "continueRegularOutput",
+      "position": [
+        6020,
+        -100
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "https://ybwpvurretjeuaziytzi.supabase.co/rest/v1/job_applications",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "id",
+              "value": "={{ 'eq.' + $('Build Send Outcome').item.json.job_id }}"
+            },
+            {
+              "name": "user_id",
+              "value": "={{ 'eq.' + $('Build Send Outcome').item.json.user_id }}"
+            },
+            {
+              "name": "status",
+              "value": "eq.approved"
+            },
+            {
+              "name": "sent_at",
+              "value": "={{ 'eq.' + $('Build Send Outcome').item.json.reserved_at }}"
+            },
+            {
+              "name": "select",
+              "value": "id"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Prefer",
+              "value": "return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify(Object.fromEntries(Object.entries($('Build Send Outcome').item.json.patch).filter(([key]) => key !== 'gmail_message_id'))) }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json",
+              "neverError": true
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "a8QfIVzKVgEv6pBx",
+          "name": "Job Matcher Supabase Service Key"
+        }
+      }
+    },
+    {
+      "id": "66c4eb9a-e624-4f10-bca3-5d198397cbf0",
+      "name": "Campaign Schedule (2 min)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        -220,
+        300
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "3d79c88b-e555-4f6b-86c7-bcd619116ad3",
+      "name": "Set Campaign Dispatch Mode",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { campaign_dispatch: true } }];"
+      }
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Fetch Active Profiles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Active Profiles": {
+      "main": [
+        [
+          {
+            "node": "Fetch Signature Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Profile Quotas": {
+      "main": [
+        [
+          {
+            "node": "Count Sent Today",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Count Sent Today": {
+      "main": [
+        [
+          {
+            "node": "Build Quota Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Quota Plan": {
+      "main": [
+        [
+          {
+            "node": "Expand Eligible Profiles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expand Eligible Profiles": {
+      "main": [
+        [
+          {
+            "node": "Has Remaining Quota",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Remaining Quota": {
+      "main": [
+        [
+          {
+            "node": "Fetch Approved Applications",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Run Summaries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Approved Applications": {
+      "main": [
+        [
+          {
+            "node": "Build Application Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Application Plan": {
+      "main": [
+        [
+          {
+            "node": "Has Applications",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Applications": {
+      "main": [
+        [
+          {
+            "node": "Expand Applications",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Run Summaries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expand Applications": {
+      "main": [
+        [
+          {
+            "node": "Loop One Application",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop One Application": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Delivery Outcomes",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Email": {
+      "main": [
+        [
+          {
+            "node": "Has Storage CV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Storage CV": {
+      "main": [
+        [
+          {
+            "node": "Download CV PDF",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Restore Email Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download CV PDF": {
+      "main": [
+        [
+          {
+            "node": "Restore Email Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Email Context": {
+      "main": [
+        [
+          {
+            "node": "Reserve Approved Application",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reserve Approved Application": {
+      "main": [
+        [
+          {
+            "node": "Interpret Application Claim",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Interpret Application Claim": {
+      "main": [
+        [
+          {
+            "node": "Reservation Acquired",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reservation Acquired": {
+      "main": [
+        [
+          {
+            "node": "Count Reserved Slots",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Collect Unclaimed Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Count Reserved Slots": {
+      "main": [
+        [
+          {
+            "node": "Assess Reserved Quota",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assess Reserved Quota": {
+      "main": [
+        [
+          {
+            "node": "Ready to Send",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ready to Send": {
+      "main": [
+        [
+          {
+            "node": "Send via User Gmail",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Finalize Application Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Send Outcome": {
+      "main": [
+        [
+          {
+            "node": "Finalize Application Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finalize Application Status": {
+      "main": [
+        [
+          {
+            "node": "Message ID Column Missing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect Delivery Outcome": {
+      "main": [
+        [
+          {
+            "node": "Wait 45–120 Seconds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect Unclaimed Outcome": {
+      "main": [
+        [
+          {
+            "node": "Wait 45–120 Seconds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Run Summaries": {
+      "main": [
+        [
+          {
+            "node": "Insert Run Summaries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate Delivery Outcomes": {
+      "main": [
+        [
+          {
+            "node": "Build Run Summaries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Signature Fields": {
+      "main": [
+        [
+          {
+            "node": "Prepare Profile Quotas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 45–120 Seconds": {
+      "main": [
+        [
+          {
+            "node": "Loop One Application",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message ID Column Missing": {
+      "main": [
+        [
+          {
+            "node": "Finalize Before Phase 2 Migration",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Collect Delivery Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finalize Before Phase 2 Migration": {
+      "main": [
+        [
+          {
+            "node": "Collect Delivery Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send via User Gmail": {
+      "main": [
+        [
+          {
+            "node": "Build Send Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Campaign Dispatch Mode": {
+      "main": [
+        [
+          {
+            "node": "Fetch Active Profiles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approved Applications (2 min)": {
+      "main": [
+        [
+          {
+            "node": "Fetch Active Profiles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Campaign Schedule (2 min)": {
+      "main": [
+        [
+          {
+            "node": "Set Campaign Dispatch Mode",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodeGroups": [],
+  "settings": {
+    "saveManualExecutions": false,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "timezone": "Africa/Casablanca",
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": true
+  },
+  "staticData": {
+    "node:Every Hour": {
+      "recurrenceRules": [
+        null
+      ],
+      "recurrenceRuleSignatures": [
+        null
+      ]
+    },
+    "node:Campaign Schedule (10 min)": {
+      "recurrenceRules": [
+        null
+      ],
+      "recurrenceRuleSignatures": [
+        null
+      ]
+    }
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": [],
+  "shared": [
+    {
+      "role": "workflow:owner",
+      "workflowId": "YBEt1t7t9BjyomQJ",
+      "projectId": "Rz263sBaGpQ8X3lO",
+      "project": {
+        "id": "Rz263sBaGpQ8X3lO",
+        "name": "noureddine zn <noureddinezouana@gmail.com>",
+        "type": "personal",
+        "icon": null,
+        "description": null,
+        "customTelemetryTags": [],
+        "creatorId": "6ccba3da-5a4d-40d0-b262-c43d30a59301",
+        "createdAt": "2026-12-03T11:14:04.336Z",
+        "updatedAt": "2026-12-03T11:16:09.395Z"
+      },
+      "createdAt": "2026-12-03T18:25:01.977Z",
+      "updatedAt": "2026-12-03T18:25:01.977Z"
+    }
+  ],
+  "activeVersion": {
+    "versionId": "94a85959-6fcd-4666-9cba-93efb67f110d",
+    "workflowId": "YBEt1t7t9BjyomQJ",
+    "nodes": [
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000001",
+        "name": "Manual Trigger",
+        "type": "n8n-nodes-base.manualTrigger",
+        "typeVersion": 1,
+        "position": [
+          0,
+          -112
+        ],
+        "parameters": {}
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000002",
+        "name": "Approved Applications (2 min)",
+        "type": "n8n-nodes-base.scheduleTrigger",
+        "typeVersion": 1.4,
+        "position": [
+          0,
+          112
+        ],
+        "parameters": {
+          "rule": {
+            "interval": [
+              {
+                "field": "minutes",
+                "minutesInterval": 2
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000003",
+        "name": "Fetch Active Profiles",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          240,
+          0
+        ],
+        "parameters": {
+          "url": "={{ $json.campaign_dispatch === true ? \"https://ybwpvurretjeuaziytzi.supabase.co/rest/v1/outreach_dispatch_profiles\" : \"https://ybwpvurretjeuaziytzi.supabase.co/rest/v1/ready_application_profiles\" }}",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "sendQuery": true,
+          "queryParameters": {
+            "parameters": [
+              {
+                "name": "is_active",
+                "value": "eq.true"
+              },
+              {
+                "name": "select",
+                "value": "={{ \"id,daily_email_limit,cv_file_url,full_name,email,github_url,linkedin_url,portfolio_url\" + ($json.campaign_dispatch === true ? \",campaign_dispatch\" : \"\") }}"
+              },
+              {
+                "name": "order",
+                "value": "id.asc"
+              },
+              {
+                "name": "limit",
+                "value": "500"
+              }
+            ]
+          },
+          "options": {
+            "redirect": {
+              "redirect": {
+                "followRedirects": false
+              }
+            },
+            "response": {
+              "response": {
+                "responseFormat": "json"
+              }
+            },
+            "pagination": {
+              "pagination": {
+                "parameters": {
+                  "parameters": [
+                    {
+                      "name": "offset",
+                      "value": "={{ $pageCount * 500 }}"
+                    }
+                  ]
+                },
+                "paginationCompleteWhen": "other",
+                "completeExpression": "={{ !Array.isArray($response.body) || $response.body.length < 500 }}"
+              }
+            },
+            "timeout": 20000
+          }
+        },
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "a8QfIVzKVgEv6pBx",
+            "name": "Job Matcher Supabase Service Key"
+          }
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000004",
+        "name": "Prepare Profile Quotas",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          480,
+          0
+        ],
+        "parameters": {
+          "jsCode": "function utcWindow(now) {\n  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));\n  const end = new Date(+start + 86400000);\n  return { day_start: start.toISOString(), day_end: end.toISOString() };\n}\nconst now = new Date();\nreturn $input.all().map(({ json: response }, item) => {\n  const json = $('Fetch Active Profiles').itemMatching(item).json;\n  const supplemental = Array.isArray(response.body) && response.body[0]?.id === json.id ? response.body[0] : {};\n  return {\n    json: {\n      user_id: json.id,\n      campaign_dispatch: json.campaign_dispatch === true,\n      cv_file_url: json.cv_file_url,\n      daily_email_limit: Number.isSafeInteger(json.daily_email_limit) ? Math.max(0, json.daily_email_limit) : 0,\n      signature: {\n        user_id: json.id,\n        full_name: json.full_name,\n        email: json.email,\n        github_url: json.github_url,\n        linkedin_url: json.linkedin_url,\n        portfolio_url: json.portfolio_url,\n        avatar_url: supplemental.avatar_url,\n        job_title: supplemental.job_title,\n        whatsapp_number: supplemental.whatsapp_number,\n        instagram_url: supplemental.instagram_url,\n      },\n      started_at: now.toISOString(),\n      ...utcWindow(now),\n    },\n    pairedItem: { item },\n  };\n});"
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000005",
+        "name": "Count Sent Today",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "onError": "continueRegularOutput",
+        "position": [
+          720,
+          0
+        ],
+        "parameters": {
+          "url": "https://ybwpvurretjeuaziytzi.supabase.co/rest/v1/job_applications",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "sendQuery": true,
+          "queryParameters": {
+            "parameters": [
+              {
+                "name": "user_id",
+                "value": "={{ 'eq.' + $json.user_id }}"
+              },
+              {
+                "name": "status",
+                "value": "not.in.(approved,failed)"
+              },
+              {
+                "name": "and",
+                "value": "={{ '(sent_at.gte.' + $json.day_start + ',sent_at.lt.' + $json.day_end + ')' }}"
+              },
+              {
+                "name": "select",
+                "value": "id"
+              },
+              {
+                "name": "limit",
+                "value": "1"
+              }
+            ]
+          },
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "Prefer",
+                "value": "count=exact"
+              }
+            ]
+          },
+          "options": {
+            "redirect": {
+              "redirect": {
+                "followRedirects": false
+              }
+            },
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "responseFormat": "json"
+              }
+            },
+            "timeout": 20000
+          }
+        },
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "a8QfIVzKVgEv6pBx",
+            "name": "Job Matcher Supabase Service Key"
+          }
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000006",
+        "name": "Build Quota Plan",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          960,
+          0
+        ],
+        "parameters": {
+          "jsCode": "function exactCount(response) {\n  const value = response.headers?.['content-range'] ?? response.headers?.['Content-Range'] ?? '';\n  const match = String(value).match(/\\/(\\d+)$/);\n  const total = match ? Number(match[1]) : NaN;\n  return !response.error && response.statusCode >= 200 && response.statusCode < 300 &&\n    Number.isSafeInteger(total) ? total : null;\n}\nconst profiles = $input.all().map(({ json }, index) => {\n  const profile = $('Prepare Profile Quotas').itemMatching(index).json;\n  const sent_today = exactCount(json);\n  return {\n    ...profile,\n    sent_today,\n    remaining_quota: sent_today === null ? 0 : Math.max(0, profile.daily_email_limit - sent_today),\n    fatal: sent_today === null ? 'Could not verify the sent count.' : null,\n  };\n});\nreturn [{ json: { profiles } }];"
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000007",
+        "name": "Expand Eligible Profiles",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1200,
+          0
+        ],
+        "parameters": {
+          "jsCode": "const profiles = $input.first().json.profiles.filter((profile) => profile.remaining_quota > 0);\nreturn profiles.length ? profiles.map((json) => ({ json })) : [{ json: { remaining_quota: 0 } }];"
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000008",
+        "name": "Has Remaining Quota",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          1440,
+          0
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 2
+            },
+            "conditions": [
+              {
+                "id": "a6e3db7c-b31b-4668-9a3e-000000000008",
+                "leftValue": "={{ $json.remaining_quota > 0 }}",
+                "rightValue": "",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000009",
+        "name": "Fetch Approved Applications",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "onError": "continueRegularOutput",
+        "position": [
+          1680,
+          0
+        ],
+        "parameters": {
+          "url": "={{ $json.campaign_dispatch === true ? \"https://ybwpvurretjeuaziytzi.supabase.co/rest/v1/outreach_dispatch_jobs\" : \"https://ybwpvurretjeuaziytzi.supabase.co/rest/v1/job_applications\" }}",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "sendQuery": true,
+          "queryParameters": {
+            "parameters": [
+              {
+                "name": "user_id",
+                "value": "={{ 'eq.' + $json.user_id }}"
+              },
+              {
+                "name": "status",
+                "value": "eq.approved"
+              },
+              {
+                "name": "sent_at",
+                "value": "is.null"
+              },
+              {
+                "name": "and",
+                "value": "(recruiter_email.not.is.null,recruiter_email.neq.,email_body.not.is.null,email_body.neq.)"
+              },
+              {
+                "name": "select",
+                "value": "id,user_id,recruiter_email,email_body,job_title,company_name,match_score"
+              },
+              {
+                "name": "order",
+                "value": "match_score.desc.nullslast,created_at.asc,id.asc"
+              },
+              {
+                "name": "limit",
+                "value": "={{ Math.min(1, $json.remaining_quota) }}"
+              },
+              {
+                "name": "outreach_campaign_id",
+                "value": "={{ $json.campaign_dispatch === true ? \"not.is.null\" : \"is.null\" }}"
+              }
+            ]
+          },
+          "options": {
+            "redirect": {
+              "redirect": {
+                "followRedirects": false
+              }
+            },
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "responseFormat": "json"
+              }
+            },
+            "timeout": 20000
+          }
+        },
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "a8QfIVzKVgEv6pBx",
+            "name": "Job Matcher Supabase Service Key"
+          }
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000010",
+        "name": "Build Application Plan",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1920,
+          0
+        ],
+        "parameters": {
+          "jsCode": "const candidates = [];\nconst errors = [];\nfor (const [index, { json }] of $input.all().entries()) {\n  const profile = $('Expand Eligible Profiles').itemMatching(index).json;\n  if (json.error || !Array.isArray(json.body)) {\n    errors.push({ user_id: profile.user_id, message: 'Could not load approved applications.' });\n    continue;\n  }\n  for (const job of json.body.slice(0, profile.remaining_quota)) {\n    candidates.push({ profile, job });\n  }\n}\nreturn [{ json: { candidates, errors } }];"
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000011",
+        "name": "Has Applications",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          2160,
+          0
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 2
+            },
+            "conditions": [
+              {
+                "id": "a6e3db7c-b31b-4668-9a3e-000000000011",
+                "leftValue": "={{ $json.candidates.length > 0 }}",
+                "rightValue": "",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000012",
+        "name": "Expand Applications",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          2400,
+          0
+        ],
+        "parameters": {
+          "jsCode": "return $input.first().json.candidates.map((json) => ({ json }));"
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000013",
+        "name": "Loop One Application",
+        "type": "n8n-nodes-base.splitInBatches",
+        "typeVersion": 3,
+        "position": [
+          2640,
+          0
+        ],
+        "parameters": {
+          "options": {}
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000014",
+        "name": "Prepare Email",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          2880,
+          128
+        ],
+        "parameters": {
+          "jsCode": "const socialIconBase = 'https://cdn.jsdelivr.net/gh/dmhendricks/signature-social-icons@45dca9e714773b6b9da4bfa5e0b5f71f91fcc709/icons/round-flat-filled/50px/'\nconst table = 'role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"'\nconst font = 'Arial,Helvetica,sans-serif'\n\nfunction signatureEscape(value) {\n  return String(value).replace(/[&<>\"']/g, (character) => ({\n    '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;',\n  })[character])\n}\n\nfunction signatureWebUrl(value) {\n  const text = typeof value === 'string' ? value.trim() : ''\n  return /^https?:\\/\\/[a-z0-9.-]+(?::[0-9]+)?(?:[/?#][^\\s<>\"'\\\\\\u0000-\\u001f]*)?$/i.test(text) ? text : ''\n}\n\nfunction signaturePhone(value) {\n  if (typeof value !== 'string' || !/^[+\\d\\s().-]+$/.test(value)) return ''\n  const compact = value.replace(/[\\s().-]/g, '').replace(/^(?:\\+|00)/, '')\n  return /^[1-9]\\d{7,14}$/.test(compact) ? compact : ''\n}\n\nfunction signatureAvatar(profile, { storageOrigin, previewAvatar }) {\n  if (typeof previewAvatar === 'string' && /^blob:[^\\s<>\"']+$/.test(previewAvatar)) return previewAvatar\n  const id = profile.id ?? profile.user_id\n  if (!storageOrigin || typeof id !== 'string' || !/^[\\da-f]{8}(?:-[\\da-f]{4}){3}-[\\da-f]{12}$/i.test(id)) return ''\n  const knownUrl = storageOrigin.replace(/\\/$/, '') + '/storage/v1/object/public/profile-avatars/' + id.toLowerCase() + '/avatar'\n  const url = signatureWebUrl(profile.avatar_url)\n  return url === knownUrl || (url.startsWith(knownUrl + '?v=') && /^\\d+$/.test(url.slice(knownUrl.length + 3))) ? url : ''\n}\n\nfunction signatureMailto(value) {\n  const email = typeof value === 'string' ? value.trim() : ''\n  if (!/^[A-Z0-9.!#$%&*+/=?^_{}|~-]+@[A-Z0-9-]+(?:\\.[A-Z0-9-]+)+$/i.test(email)) return ''\n  const split = email.lastIndexOf('@')\n  return 'mailto:' + encodeURIComponent(email.slice(0, split)) + email.slice(split)\n}\n\nfunction renderEmailSignature(profile = {}, options = {}) {\n  const name = typeof profile.full_name === 'string' ? profile.full_name.trim() : ''\n  const role = typeof profile.job_title === 'string' ? profile.job_title.trim() : ''\n  const portfolio = signatureWebUrl(profile.portfolio_url)\n  const mailto = signatureMailto(profile.email)\n  const avatar = signatureAvatar(profile, options)\n  const phone = signaturePhone(profile.whatsapp_number)\n  const socials = [\n    ['WhatsApp', 'whatsapp', phone ? 'https://wa.me/' + phone : ''],\n    ['Instagram', 'instagram', signatureWebUrl(profile.instagram_url)],\n    ['GitHub', 'github', signatureWebUrl(profile.github_url)],\n    ['LinkedIn', 'linkedin', signatureWebUrl(profile.linkedin_url)],\n  ].filter(([, , href]) => href)\n\n  if (!name && !role && !mailto && !portfolio && !socials.length && !avatar) return ''\n\n  const initials = name.split(/\\s+/).filter(Boolean).slice(0, 2).map((word) => Array.from(word)[0]).join('').toUpperCase()\n  const photo = avatar\n    ? `<img src=\"${signatureEscape(avatar)}\" alt=\"${signatureEscape(name ? name + ' profile photo' : 'Profile photo')}\" width=\"80\" height=\"80\" style=\"display:block;width:80px;height:80px;border:0;border-radius:50%;object-fit:cover;\" />`\n    : `<table ${table} width=\"80\" height=\"80\" style=\"width:80px;height:80px;border-radius:50%;background-color:#edf0f5;\"><tr><td align=\"center\" valign=\"middle\" style=\"font-family:${font};font-size:22px;font-weight:bold;color:#4b5563;\">${signatureEscape(initials)}</td></tr></table>`\n  const contact = [\n    mailto && `<a href=\"${signatureEscape(mailto)}\" style=\"color:#1155cc;text-decoration:underline;\">${signatureEscape(profile.email.trim())}</a>`,\n    portfolio && `<a href=\"${signatureEscape(portfolio)}\" style=\"color:#7c3f1d;font-weight:bold;text-decoration:none;\">Portfolio &rarr;</a>`,\n  ].filter(Boolean).join(' <span style=\"color:#6b7280;\">|</span> ')\n  const icons = socials.map(([label, icon, href]) =>\n    `<td style=\"padding:0 8px 0 0;\"><a href=\"${signatureEscape(href)}\" style=\"display:block;text-decoration:none;\"><img src=\"${socialIconBase}${icon}.png\" alt=\"${label}\" width=\"22\" height=\"22\" style=\"display:block;width:22px;height:22px;border:0;\" /></a></td>`\n  ).join('')\n\n  return `<table ${table} style=\"border-collapse:collapse;font-family:${font};\"><tr><td valign=\"middle\" width=\"80\" style=\"padding:0 14px 0 0;border-right:2px solid #d1d5db;\">${photo}</td><td valign=\"middle\" style=\"padding:0 0 0 14px;color:#000000;font-family:${font};\">${[\n    name && `<div style=\"margin:0 0 2px;color:#000000;font-size:16px;font-weight:bold;line-height:20px;\">${signatureEscape(name)}</div>`,\n    role && `<div style=\"margin:0 0 4px;color:#555555;font-size:14px;line-height:18px;\">${signatureEscape(role)}</div>`,\n    contact && `<div style=\"margin:0;color:#555555;font-size:13px;line-height:18px;overflow-wrap:anywhere;\">${contact}</div>`,\n    icons && `<table ${table} style=\"margin:8px 0 0;\"><tr>${icons}</tr></table>`,\n  ].filter(Boolean).join('')}</td></tr></table>`\n}\n\nfunction renderSignatureTextLine(line) {\n  return line.split(/(https?:\\/\\/[^\\s<>\"']+)/gi).map((segment, index) => {\n    if (index % 2 === 0) return signatureEscape(segment)\n    const url = signatureWebUrl(segment)\n    return url\n      ? `<a href=\"${signatureEscape(url)}\" style=\"color:#1155cc;text-decoration:underline;\">${signatureEscape(segment)}</a>`\n      : signatureEscape(segment)\n  }).join('')\n}\n\nfunction renderApplicationEmail(message, profile, options) {\n  const body = String(message ?? '').trim().split(/\\r?\\n[ \\t]*\\r?\\n+/).filter(Boolean).map((paragraph) =>\n    `<p style=\"margin:0 0 14px;font-family:${font};font-size:14px;line-height:21px;\">${paragraph.split(/\\r?\\n/).map(renderSignatureTextLine).join('<br />')}</p>`\n  ).join('')\n  const signature = renderEmailSignature(profile, options)\n  return body + (signature ? `<div style=\"margin:16px 0 0;\">${signature}</div>` : '')\n}\n\nconst { profile, job } = $input.first().json;\nconst raw = String(job.email_body ?? '').replace(/\\r\\n?/g, '\\n').trim();\nconst firstLine = raw.match(/^(?:Objet|Subject)[ \\t]*:[ \\t]*([^\\n]*)(?:\\n|$)/i);\nconst subject = (firstLine?.[1].trim() || ('Application for ' + job.job_title + ' - ' + job.company_name))\n  .replace(/[\\u0000-\\u001f\\u007f]+/g, ' ').trim();\nconst message = firstLine ? raw.slice(firstLine[0].length).trim() : raw;\nconst recipient = String(job.recruiter_email ?? '').trim();\nconst valid = /^[A-Z0-9.!#$%&'*+/=?^_{}|~-]+@[A-Z0-9-]+(?:\\.[A-Z0-9-]+)+$/i.test(recipient) && !!message;\n\nfunction storageUrl(value, userId) {\n  const base = 'https://ybwpvurretjeuaziytzi.supabase.co';\n  if (typeof value !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(userId)) return null;\n  const raw = value.trim();\n  const prefix = base + '/storage/v1/object/';\n  const expected = 'candidate-cvs/' + userId.toLowerCase() + '/cv.pdf';\n  const path = raw.startsWith(prefix)\n    ? raw.slice(prefix.length).replace(/^(?:public|sign|authenticated)\\//, '').split(/[?#]/, 1)[0]\n    : raw;\n  return path === expected ? prefix + 'authenticated/' + expected : null;\n}\n\nreturn [{ json: {\n  user_id: profile.user_id, job_id: job.id, limit: profile.daily_email_limit, campaign_dispatch: profile.campaign_dispatch === true,\n  recipient, subject, valid,\n  message_text: [message, [profile.signature?.full_name, profile.signature?.job_title, profile.signature?.email].filter(Boolean).join('\\n')].filter(Boolean).join('\\n\\n'),\n  message_html: valid ? renderApplicationEmail(message, profile.signature, { storageOrigin: \"https://ybwpvurretjeuaziytzi.supabase.co\" }) : '',\n  cv_requested: typeof profile.cv_file_url === 'string' && !!profile.cv_file_url.trim(),\n  storage_url: valid ? storageUrl(profile.cv_file_url, profile.user_id) : null,\n}, pairedItem: { item: 0 } }];"
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000015",
+        "name": "Has Storage CV",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          3120,
+          128
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 2
+            },
+            "conditions": [
+              {
+                "id": "a6e3db7c-b31b-4668-9a3e-000000000015",
+                "leftValue": "={{ Boolean($json.storage_url) }}",
+                "rightValue": "",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000016",
+        "name": "Download CV PDF",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "onError": "continueRegularOutput",
+        "position": [
+          3360,
+          16
+        ],
+        "parameters": {
+          "url": "={{ $json.storage_url }}",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "options": {
+            "redirect": {
+              "redirect": {
+                "followRedirects": false
+              }
+            },
+            "response": {
+              "response": {
+                "responseFormat": "file",
+                "outputPropertyName": "cv"
+              }
+            },
+            "timeout": 12000
+          }
+        },
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "a8QfIVzKVgEv6pBx",
+            "name": "Job Matcher Supabase Service Key"
+          }
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000017",
+        "name": "Restore Email Context",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          3600,
+          128
+        ],
+        "parameters": {
+          "jsCode": "function utcWindow(now) {\n  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));\n  const end = new Date(+start + 86400000);\n  return { day_start: start.toISOString(), day_end: end.toISOString() };\n}\nconst item = $input.first();\nconst email = $('Prepare Email').itemMatching(0).json;\nconst now = new Date();\nconst attachment = item.binary?.cv;\nconst mime = attachment?.mimeType?.toLowerCase();\nconst binary = attachment && !item.json.error &&\n  (mime === 'application/pdf' || (mime === 'application/octet-stream' && /\\.pdf$/i.test(email.storage_url ?? '')))\n  ? { cv: { ...attachment, fileName: 'CV.pdf', mimeType: 'application/pdf' } } : undefined;\nconst attachment_error = email.valid && email.cv_requested && !binary\n  ? 'Could not attach the saved CV PDF. Upload it again in the dashboard.' : null;\nreturn [{ json: { ...email, attachment_error, reserved_at: now.toISOString(), ...utcWindow(now) },\n  ...(binary ? { binary } : {}), pairedItem: { item: 0 } }];"
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000018",
+        "name": "Reserve Approved Application",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "onError": "continueRegularOutput",
+        "position": [
+          3840,
+          128
+        ],
+        "parameters": {
+          "method": "PATCH",
+          "url": "https://ybwpvurretjeuaziytzi.supabase.co/rest/v1/job_applications",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "sendQuery": true,
+          "queryParameters": {
+            "parameters": [
+              {
+                "name": "id",
+                "value": "={{ 'eq.' + $json.job_id }}"
+              },
+              {
+                "name": "user_id",
+                "value": "={{ 'eq.' + $json.user_id }}"
+              },
+              {
+                "name": "status",
+                "value": "eq.approved"
+              },
+              {
+                "name": "sent_at",
+                "value": "is.null"
+              },
+              {
+                "name": "select",
+                "value": "id"
+              }
+            ]
+          },
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "Prefer",
+                "value": "return=representation"
+              }
+            ]
+          },
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ sent_at: $json.reserved_at }) }}",
+          "options": {
+            "redirect": {
+              "redirect": {
+                "followRedirects": false
+              }
+            },
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "responseFormat": "json"
+              }
+            },
+            "timeout": 20000
+          }
+        },
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "a8QfIVzKVgEv6pBx",
+            "name": "Job Matcher Supabase Service Key"
+          }
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000019",
+        "name": "Interpret Application Claim",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          4080,
+          128
+        ],
+        "parameters": {
+          "jsCode": "const result = $input.first().json;\nconst { json, binary } = $('Restore Email Context').itemMatching(0);\nconst error = result.error || !Array.isArray(result.body) || result.body.length > 1;\nreturn [{ json: {\n  ...json,\n  claimed: !error && result.body.length === 1,\n  fatal: error ? 'Could not reserve the application.' : null,\n}, ...(binary ? { binary } : {}), pairedItem: { item: 0 } }];"
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000020",
+        "name": "Reservation Acquired",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          4320,
+          128
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 2
+            },
+            "conditions": [
+              {
+                "id": "a6e3db7c-b31b-4668-9a3e-000000000020",
+                "leftValue": "={{ $json.claimed }}",
+                "rightValue": "",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000021",
+        "name": "Count Reserved Slots",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "onError": "continueRegularOutput",
+        "position": [
+          4560,
+          128
+        ],
+        "parameters": {
+          "url": "https://ybwpvurretjeuaziytzi.supabase.co/rest/v1/job_applications",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "sendQuery": true,
+          "queryParameters": {
+            "parameters": [
+              {
+                "name": "user_id",
+                "value": "={{ 'eq.' + $json.user_id }}"
+              },
+              {
+                "name": "and",
+                "value": "={{ '(sent_at.gte.' + $json.day_start + ',sent_at.lt.' + $json.day_end + ')' }}"
+              },
+              {
+                "name": "select",
+                "value": "id"
+              },
+              {
+                "name": "limit",
+                "value": "1"
+              }
+            ]
+          },
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "Prefer",
+                "value": "count=exact"
+              }
+            ]
+          },
+          "options": {
+            "redirect": {
+              "redirect": {
+                "followRedirects": false
+              }
+            },
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "responseFormat": "json"
+              }
+            },
+            "timeout": 20000
+          }
+        },
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "a8QfIVzKVgEv6pBx",
+            "name": "Job Matcher Supabase Service Key"
+          }
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000022",
+        "name": "Assess Reserved Quota",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          4800,
+          128
+        ],
+        "parameters": {
+          "jsCode": "function exactCount(response) {\n  const value = response.headers?.['content-range'] ?? response.headers?.['Content-Range'] ?? '';\n  const match = String(value).match(/\\/(\\d+)$/);\n  const total = match ? Number(match[1]) : NaN;\n  return !response.error && response.statusCode >= 200 && response.statusCode < 300 &&\n    Number.isSafeInteger(total) ? total : null;\n}\nconst count = exactCount($input.first().json);\nconst { json, binary } = $('Interpret Application Claim').itemMatching(0);\nconst inWindow = new Date().toISOString() < json.day_end;\nconst quotaOk = count !== null && count <= json.limit && inWindow;\nconst do_send = quotaOk && json.valid && !json.attachment_error;\nconst patch = !quotaOk || json.attachment_error ? { sent_at: null } : { status: 'failed', sent_at: null };\nreturn [{ json: {\n  ...json, do_send, patch,\n  fatal: count === null ? 'Could not recheck the reserved quota.' : quotaOk ? json.attachment_error : null,\n  delivery_failure: quotaOk && !json.valid && !json.attachment_error,\n}, ...(binary ? { binary } : {}), pairedItem: { item: 0 } }];"
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000023",
+        "name": "Ready to Send",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          5040,
+          128
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 2
+            },
+            "conditions": [
+              {
+                "id": "a6e3db7c-b31b-4668-9a3e-000000000023",
+                "leftValue": "={{ $json.do_send }}",
+                "rightValue": "",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000024",
+        "name": "Send via User Gmail",
+        "webhookId": "e3fe15ae-37c1-4588-8a37-19a66c7a2d69",
+        "notesInFlow": true,
+        "notes": "Select YOUR_EMAIL_CREDENTIAL_NAME (Gmail OAuth2) before running this workflow.",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "onError": "continueRegularOutput",
+        "position": [
+          5280,
+          16
+        ],
+        "parameters": {
+          "method": "POST",
+          "url": "https://ybwpvurretjeuaziytzi.supabase.co/functions/v1/gmail-send",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpCustomAuth",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ user_id: $json.user_id, to: $json.recipient, subject: $json.subject, text: $json.message_text, html: $json.message_html }) }}",
+          "options": {
+            "redirect": {
+              "redirect": {
+                "followRedirects": false
+              }
+            },
+            "timeout": 60000,
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true,
+                "responseFormat": "json"
+              }
+            }
+          }
+        },
+        "credentials": {
+          "httpCustomAuth": {
+            "id": "hiShHf0zlIWXeles",
+            "name": "Workflow 03 Supabase Gmail Sender"
+          }
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000025",
+        "name": "Build Send Outcome",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          5520,
+          16
+        ],
+        "parameters": {
+          "jsCode": "const http = $input.first().json;\nconst response = http.body ?? http;\nconst email = $('Assess Reserved Quota').itemMatching(0).json;\nconst sent = response.ok === true && !response.error && typeof response.id === 'string' && !!response.id;\nconst missingAccessToken = !sent && ([401, 404, 409].includes(http.statusCode) || response.error === 'gmail_authorization_required');\n\nreturn [{ json: {\n  ...email, sent,\n  delivery_failure: !sent && !missingAccessToken,\n  fatal: missingAccessToken ? 'The per-user Gmail sender is unavailable or the Gmail account needs to be connected.' : email.fatal,\n  patch: missingAccessToken\n    ? { sent_at: null }\n    : {\n        status: sent ? 'sent' : 'failed', sent_at: email.reserved_at,\n        ...(sent ? { gmail_message_id: response.id } : {}),\n        ...(sent && typeof response.threadId === 'string' && response.threadId ? { gmail_thread_id: response.threadId } : {}),\n      },\n}, pairedItem: { item: 0 } }];"
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000026",
+        "name": "Finalize Application Status",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "onError": "continueRegularOutput",
+        "position": [
+          5760,
+          128
+        ],
+        "parameters": {
+          "method": "PATCH",
+          "url": "https://ybwpvurretjeuaziytzi.supabase.co/rest/v1/job_applications",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "sendQuery": true,
+          "queryParameters": {
+            "parameters": [
+              {
+                "name": "id",
+                "value": "={{ 'eq.' + $json.job_id }}"
+              },
+              {
+                "name": "user_id",
+                "value": "={{ 'eq.' + $json.user_id }}"
+              },
+              {
+                "name": "status",
+                "value": "eq.approved"
+              },
+              {
+                "name": "sent_at",
+                "value": "={{ 'eq.' + $json.reserved_at }}"
+              },
+              {
+                "name": "select",
+                "value": "id"
+              }
+            ]
+          },
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "Prefer",
+                "value": "return=representation"
+              }
+            ]
+          },
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify($json.patch) }}",
+          "options": {
+            "redirect": {
+              "redirect": {
+                "followRedirects": false
+              }
+            },
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "responseFormat": "json",
+                "neverError": true
+              }
+            },
+            "timeout": 20000
+          }
+        },
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "a8QfIVzKVgEv6pBx",
+            "name": "Job Matcher Supabase Service Key"
+          }
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000027",
+        "name": "Collect Delivery Outcome",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          6000,
+          128
+        ],
+        "parameters": {
+          "jsCode": "const response = $input.first().json;\nconst gate = $('Assess Reserved Quota').itemMatching(0).json;\nconst email = gate.do_send ? $('Build Send Outcome').itemMatching(0).json : gate;\nconst updated = !response.error && Array.isArray(response.body) && response.body.length === 1;\nreturn [{ json: {\n  user_id: email.user_id, campaign_dispatch: email.campaign_dispatch,\n  sent: email.sent === true,\n  delivery_failure: email.delivery_failure === true,\n  fatal: updated ? email.fatal : 'Could not confirm the final application status.',\n}, pairedItem: { item: 0 } }];"
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000028",
+        "name": "Collect Unclaimed Outcome",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          6000,
+          304
+        ],
+        "parameters": {
+          "jsCode": "const { user_id, fatal, campaign_dispatch } = $input.first().json;\nreturn [{ json: { user_id, fatal, campaign_dispatch, sent: false, delivery_failure: false }, pairedItem: { item: 0 } }];"
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000029",
+        "name": "Wait 45–120 Seconds",
+        "webhookId": "c86495ec-6694-444d-b36d-f27bf13c816c",
+        "type": "n8n-nodes-base.wait",
+        "typeVersion": 1.1,
+        "position": [
+          6240,
+          208
+        ],
+        "parameters": {
+          "amount": "={{ $json.campaign_dispatch === true ? 1 : 45 + Math.floor(Math.random() * 76) }}",
+          "resume": "timeInterval",
+          "unit": "seconds"
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000030",
+        "name": "Build Run Summaries",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          2848,
+          -304
+        ],
+        "parameters": {
+          "jsCode": "const { profiles } = $('Build Quota Plan').first().json;\nconst byUser = new Map(profiles.map((profile) => [profile.user_id, {\n  profile, count: 0, failures: 0, errors: new Set(profile.fatal ? [profile.fatal] : []),\n}]));\nif ($('Build Application Plan').isExecuted) {\n  for (const { user_id, message } of $('Build Application Plan').first().json.errors) {\n    byUser.get(user_id)?.errors.add(message);\n  }\n}\nfor (const json of $input.first().json.outcomes ?? []) {\n  const user = byUser.get(json.user_id);\n  if (!user) continue;\n  if (json.sent) user.count++;\n  if (json.delivery_failure) user.failures++;\n  if (json.fatal) user.errors.add(json.fatal);\n}\n\nconst finished_at = new Date().toISOString();\nconst rows = [...byUser.values()].map(({ profile, count, failures, errors }) => ({\n  user_id: profile.user_id,\n  jobs_scraped: 0,\n  emails_sent: count,\n  status: errors.size ? 'failed' : 'completed',\n  started_at: profile.started_at,\n  finished_at,\n  error_message: [...errors, ...(failures ? [failures + ' application(s) failed to send.'] : [])].join(' ') || null,\n}));\nreturn [{ json: { rows } }];"
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000031",
+        "name": "Insert Run Summaries",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          3120,
+          -304
+        ],
+        "parameters": {
+          "method": "POST",
+          "url": "https://ybwpvurretjeuaziytzi.supabase.co/rest/v1/agent_runs",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "sendQuery": true,
+          "queryParameters": {
+            "parameters": [
+              {
+                "name": "select",
+                "value": "id,user_id,status,jobs_scraped,emails_sent,started_at,finished_at"
+              }
+            ]
+          },
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "Prefer",
+                "value": "return=representation,missing=default"
+              }
+            ]
+          },
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify($json.rows) }}",
+          "options": {
+            "redirect": {
+              "redirect": {
+                "followRedirects": false
+              }
+            },
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "responseFormat": "json"
+              }
+            },
+            "timeout": 20000
+          }
+        },
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "a8QfIVzKVgEv6pBx",
+            "name": "Job Matcher Supabase Service Key"
+          }
+        }
+      },
+      {
+        "id": "5fad739b-b7ed-4990-b893-000000000032",
+        "name": "Aggregate Delivery Outcomes",
+        "type": "n8n-nodes-base.aggregate",
+        "typeVersion": 1,
+        "position": [
+          2704,
+          -208
+        ],
+        "parameters": {
+          "aggregate": "aggregateAllItemData",
+          "destinationFieldName": "outcomes",
+          "options": {}
+        }
+      },
+      {
+        "id": "f0346674-48d5-47d5-95bc-ea51a4cfc9c9",
+        "name": "Fetch Signature Fields",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "onError": "continueRegularOutput",
+        "position": [
+          360,
+          -145
+        ],
+        "parameters": {
+          "url": "https://ybwpvurretjeuaziytzi.supabase.co/rest/v1/profiles",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "sendQuery": true,
+          "queryParameters": {
+            "parameters": [
+              {
+                "name": "id",
+                "value": "={{ 'eq.' + $json.id }}"
+              },
+              {
+                "name": "select",
+                "value": "id,avatar_url,job_title,whatsapp_number,instagram_url"
+              },
+              {
+                "name": "limit",
+                "value": "1"
+              }
+            ]
+          },
+          "options": {
+            "timeout": 10000,
+            "redirect": {
+              "redirect": {
+                "followRedirects": false
+              }
+            },
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true,
+                "responseFormat": "json"
+              }
+            }
+          }
+        },
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "a8QfIVzKVgEv6pBx",
+            "name": "Job Matcher Supabase Service Key"
+          }
+        }
+      },
+      {
+        "id": "d2c75fc4-9798-4310-b3f0-8c86ae9246b7",
+        "name": "Message ID Column Missing",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          5880,
+          128
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 2
+            },
+            "conditions": [
+              {
+                "id": "640a71c1-d47e-42c9-8aa2-aeec73efae32",
+                "leftValue": "={{ ['PGRST204', '42703'].includes($json.body?.code) && String($json.body?.message || '').includes('gmail_message_id') }}",
+                "rightValue": "",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        }
+      },
+      {
+        "id": "c8f96715-cc71-45d2-9205-6db27a610412",
+        "name": "Finalize Before Phase 2 Migration",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "onError": "continueRegularOutput",
+        "position": [
+          6020,
+          -100
+        ],
+        "parameters": {
+          "method": "PATCH",
+          "url": "https://ybwpvurretjeuaziytzi.supabase.co/rest/v1/job_applications",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpHeaderAuth",
+          "sendQuery": true,
+          "queryParameters": {
+            "parameters": [
+              {
+                "name": "id",
+                "value": "={{ 'eq.' + $('Build Send Outcome').item.json.job_id }}"
+              },
+              {
+                "name": "user_id",
+                "value": "={{ 'eq.' + $('Build Send Outcome').item.json.user_id }}"
+              },
+              {
+                "name": "status",
+                "value": "eq.approved"
+              },
+              {
+                "name": "sent_at",
+                "value": "={{ 'eq.' + $('Build Send Outcome').item.json.reserved_at }}"
+              },
+              {
+                "name": "select",
+                "value": "id"
+              }
+            ]
+          },
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "Prefer",
+                "value": "return=representation"
+              }
+            ]
+          },
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify(Object.fromEntries(Object.entries($('Build Send Outcome').item.json.patch).filter(([key]) => key !== 'gmail_message_id'))) }}",
+          "options": {
+            "redirect": {
+              "redirect": {
+                "followRedirects": false
+              }
+            },
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "responseFormat": "json",
+                "neverError": true
+              }
+            },
+            "timeout": 20000
+          }
+        },
+        "credentials": {
+          "httpHeaderAuth": {
+            "id": "a8QfIVzKVgEv6pBx",
+            "name": "Job Matcher Supabase Service Key"
+          }
+        }
+      },
+      {
+        "id": "66c4eb9a-e624-4f10-bca3-5d198397cbf0",
+        "name": "Campaign Schedule (10 min)",
+        "type": "n8n-nodes-base.scheduleTrigger",
+        "typeVersion": 1.4,
+        "position": [
+          -220,
+          300
+        ],
+        "parameters": {
+          "rule": {
+            "interval": [
+              {
+                "field": "minutes",
+                "minutesInterval": 10
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "3d79c88b-e555-4f6b-86c7-bcd619116ad3",
+        "name": "Set Campaign Dispatch Mode",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          0,
+          300
+        ],
+        "parameters": {
+          "jsCode": "return [{ json: { campaign_dispatch: true } }];"
+        }
+      }
+    ],
+    "connections": {
+      "Manual Trigger": {
+        "main": [
+          [
+            {
+              "node": "Fetch Active Profiles",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Fetch Active Profiles": {
+        "main": [
+          [
+            {
+              "node": "Fetch Signature Fields",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Prepare Profile Quotas": {
+        "main": [
+          [
+            {
+              "node": "Count Sent Today",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Count Sent Today": {
+        "main": [
+          [
+            {
+              "node": "Build Quota Plan",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Build Quota Plan": {
+        "main": [
+          [
+            {
+              "node": "Expand Eligible Profiles",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Expand Eligible Profiles": {
+        "main": [
+          [
+            {
+              "node": "Has Remaining Quota",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Has Remaining Quota": {
+        "main": [
+          [
+            {
+              "node": "Fetch Approved Applications",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Build Run Summaries",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Fetch Approved Applications": {
+        "main": [
+          [
+            {
+              "node": "Build Application Plan",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Build Application Plan": {
+        "main": [
+          [
+            {
+              "node": "Has Applications",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Has Applications": {
+        "main": [
+          [
+            {
+              "node": "Expand Applications",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Build Run Summaries",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Expand Applications": {
+        "main": [
+          [
+            {
+              "node": "Loop One Application",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Loop One Application": {
+        "main": [
+          [
+            {
+              "node": "Aggregate Delivery Outcomes",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Prepare Email",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Prepare Email": {
+        "main": [
+          [
+            {
+              "node": "Has Storage CV",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Has Storage CV": {
+        "main": [
+          [
+            {
+              "node": "Download CV PDF",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Restore Email Context",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Download CV PDF": {
+        "main": [
+          [
+            {
+              "node": "Restore Email Context",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Restore Email Context": {
+        "main": [
+          [
+            {
+              "node": "Reserve Approved Application",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Reserve Approved Application": {
+        "main": [
+          [
+            {
+              "node": "Interpret Application Claim",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Interpret Application Claim": {
+        "main": [
+          [
+            {
+              "node": "Reservation Acquired",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Reservation Acquired": {
+        "main": [
+          [
+            {
+              "node": "Count Reserved Slots",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Collect Unclaimed Outcome",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Count Reserved Slots": {
+        "main": [
+          [
+            {
+              "node": "Assess Reserved Quota",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Assess Reserved Quota": {
+        "main": [
+          [
+            {
+              "node": "Ready to Send",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Ready to Send": {
+        "main": [
+          [
+            {
+              "node": "Send via User Gmail",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Finalize Application Status",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Build Send Outcome": {
+        "main": [
+          [
+            {
+              "node": "Finalize Application Status",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Finalize Application Status": {
+        "main": [
+          [
+            {
+              "node": "Message ID Column Missing",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Collect Delivery Outcome": {
+        "main": [
+          [
+            {
+              "node": "Wait 45–120 Seconds",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Collect Unclaimed Outcome": {
+        "main": [
+          [
+            {
+              "node": "Wait 45–120 Seconds",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Build Run Summaries": {
+        "main": [
+          [
+            {
+              "node": "Insert Run Summaries",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Aggregate Delivery Outcomes": {
+        "main": [
+          [
+            {
+              "node": "Build Run Summaries",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Fetch Signature Fields": {
+        "main": [
+          [
+            {
+              "node": "Prepare Profile Quotas",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Wait 45–120 Seconds": {
+        "main": [
+          [
+            {
+              "node": "Loop One Application",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Message ID Column Missing": {
+        "main": [
+          [
+            {
+              "node": "Finalize Before Phase 2 Migration",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Collect Delivery Outcome",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Finalize Before Phase 2 Migration": {
+        "main": [
+          [
+            {
+              "node": "Collect Delivery Outcome",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Send via User Gmail": {
+        "main": [
+          [
+            {
+              "node": "Build Send Outcome",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Campaign Schedule (10 min)": {
+        "main": [
+          [
+            {
+              "node": "Set Campaign Dispatch Mode",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Set Campaign Dispatch Mode": {
+        "main": [
+          [
+            {
+              "node": "Fetch Active Profiles",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Approved Applications (2 min)": {
+        "main": [
+          [
+            {
+              "node": "Fetch Active Profiles",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "nodeGroups": [],
+    "authors": "noureddine zn",
+    "name": null,
+    "description": null,
+    "autosaved": false,
+    "createdAt": "2026-12-05T20:38:13.675Z",
+    "updatedAt": "2026-12-05T20:38:13.675Z",
+    "workflowPublishHistory": [
+      {
+        "id": 91,
+        "workflowId": "YBEt1t7t9BjyomQJ",
+        "versionId": "94a85959-6fcd-4666-9cba-93efb67f110d",
+        "event": "activated",
+        "userId": "6ccba3da-5a4d-40d0-b262-c43d30a59301",
+        "createdAt": "2026-12-05T20:38:14.384Z"
+      }
+    ]
+  },
+  "parentFolder": null
+}
