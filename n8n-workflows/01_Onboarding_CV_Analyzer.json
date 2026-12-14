@@ -1,0 +1,249 @@
+{
+  "name": "01_Onboarding_CV_Analyzer",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "onboarding",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "dab6a1ba-a866-4355-b775-68ffb1722ada",
+      "name": "Webhook",
+      "webhookId": "658e6e6d-ba12-48f0-9ca7-fdc981d69f27",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "cv",
+        "options": {
+          "joinPages": true
+        }
+      },
+      "id": "27d1de67-1954-41f7-ab20-f9cdaaa5ea6f",
+      "name": "Extract from File",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.2,
+      "position": [
+        256,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://ybwpvurretjeuaziytzi.supabase.co/functions/v1/llm-generate",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  system: \"\",\n  prompt: \"Analyze the following CV and user description. Return strictly valid JSON with keys: search_queries (array of strings), locations (array of strings), top_skills (array of strings), and preferred_language (string). Do not include markdown formatting.\\n\\nCV Text:\\n\" + ($json.text || \"\") + \"\\n\\nUser Description:\\n\" + ($('Webhook').item.json.body?.user_description || \"\"),\n  response_format: \"json\"\n}) }}",
+        "options": {
+          "timeout": 90000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "json",
+              "fullResponse": false
+            }
+          }
+        }
+      },
+      "id": "eeaa4948-5a72-45ec-a6f5-8037a9aa8a2a",
+      "name": "AI API Placeholder",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        528,
+        0
+      ],
+      "credentials": {
+        "httpCustomAuth": {
+          "id": "hiShHf0zlIWXeles",
+          "name": "Workflow 03 Supabase Gmail Sender"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first().json;\nif (response.ok !== true || typeof response.content !== 'string' || !response.content.trim()) {\n  throw new Error('LLM router did not return a complete profile.');\n}\nconst text = response.content.trim();\nconst fence = text.match(/^\\x60{3}(?:json)?\\s*([\\s\\S]*?)\\s*\\x60{3}$/i);\n\nlet profile;\ntry {\n  profile = JSON.parse(fence ? fence[1] : text);\n} catch {\n  throw new Error('LLM router returned invalid profile JSON.');\n}\n\nconst listFields = ['search_queries', 'locations', 'top_skills'];\nif (!profile || typeof profile !== 'object' ||\n    listFields.some((field) => !Array.isArray(profile[field]) ||\n      profile[field].some((value) => typeof value !== 'string')) ||\n    typeof profile.preferred_language !== 'string') {\n  throw new Error('The AI profile does not match the expected schema.');\n}\n\nconst { user_id } = $('Webhook').first().json.body;\nconst { text: cv_extracted_text } = $('Extract from File').first().json;\nif (typeof user_id !== 'string' || !user_id.trim()) {\n  throw new Error('The webhook body must include user_id.');\n}\nif (typeof cv_extracted_text !== 'string' || !cv_extracted_text.trim()) {\n  throw new Error('The CV PDF did not contain extractable text.');\n}\n\nconst { search_queries, locations, top_skills, preferred_language } = profile;\nreturn [{ json: {\n  user_id,\n  cv_extracted_text,\n  search_queries,\n  locations,\n  top_skills,\n  preferred_language,\n} }];"
+      },
+      "id": "a3864760-474b-415e-998b-5a0242b7f672",
+      "name": "Parse AI Profile",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        784,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "https://ybwpvurretjeuaziytzi.supabase.co/rest/v1/profiles",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "id",
+              "value": "={{ 'eq.' + $json.user_id }}"
+            },
+            {
+              "name": "select",
+              "value": "id,cv_extracted_text,user_description,ai_search_queries,target_locations,top_skills,preferred_language"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ (() => {\n  const header = $('Webhook').first().json.headers.authorization;\n  if (typeof header !== 'string' || !/^Bearer [\\w-]+\\.[\\w-]+\\.[\\w-]+$/i.test(header)) {\n    throw new Error('A Supabase user access token is required.');\n  }\n  return header;\n})() }}"
+            },
+            {
+              "name": "Prefer",
+              "value": "return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  cv_extracted_text: $json.cv_extracted_text,\n  user_description: $('Webhook').first().json.body.user_description,\n  ai_search_queries: $json.search_queries,\n  target_locations: $json.locations,\n  top_skills: $json.top_skills,\n  preferred_language: $json.preferred_language\n}) }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "id": "92aa15ef-d261-4201-9856-30bec7880d4d",
+      "name": "Update Supabase Profile",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1040,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "K9KTOdHeA0ti6gr3",
+          "name": "Onboarding Supabase Publishable Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body?.length === 1 ? {\n  success: true,\n  message: \"Profile analyzed and updated successfully.\",\n  user_id: $json.body[0].id,\n  profile: {\n    ...$json.body[0],\n    search_queries: $json.body[0].ai_search_queries,\n    locations: $json.body[0].target_locations\n  }\n} : {\n  success: false,\n  message: \"No matching profile was updated.\"\n}) }}",
+        "options": {
+          "responseCode": "={{ $json.body?.length === 1 ? 200 : 404 }}"
+        }
+      },
+      "id": "25e11af9-5d98-4047-a7e7-c91014fb2838",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1296,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Extract from File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from File": {
+      "main": [
+        [
+          {
+            "node": "AI API Placeholder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI API Placeholder": {
+      "main": [
+        [
+          {
+            "node": "Parse AI Profile",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse AI Profile": {
+      "main": [
+        [
+          {
+            "node": "Update Supabase Profile",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Supabase Profile": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "saveManualExecutions": false,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  }
+}
