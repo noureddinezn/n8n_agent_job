@@ -1,0 +1,32 @@
+# Optional authenticated Python sources. Apply alongside compose.yaml.
+services:
+  worker:
+    networks:
+      - default
+      - job-scraper-private
+
+  job-scrapers:
+    build: ./scrapers
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    environment:
+      JOB_SCRAPER_HOST: 0.0.0.0
+      JOB_SCRAPER_TOKEN: ${JOB_SCRAPER_TOKEN:?Set a random token for the internal Python job readers}
+      REKRUTE_FEED_FILE: ${REKRUTE_FEED_FILE:-}
+      INDEED_FEED_FILE: ${INDEED_FEED_FILE:-}
+    volumes:
+      - type: bind
+        source: ${JOB_SCRAPER_FEEDS_DIR:-./scrapers/feeds}
+        target: /feeds
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      - job-scraper-private
+      - job-scraper-egress
+
+networks:
+  job-scraper-private:
+    internal: true
+  job-scraper-egress:
