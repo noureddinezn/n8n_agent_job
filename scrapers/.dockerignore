@@ -1,0 +1,4 @@
+feeds/
+__pycache__/
+test_scrapers.py
+README.md
