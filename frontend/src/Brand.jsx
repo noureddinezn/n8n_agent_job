@@ -1,4 +1,4 @@
-import { BriefcaseBusiness } from 'lucide-react'
+import { BriefcaseBusiness } from './Icons.jsx'
 
 export default function Brand() {
   return (
