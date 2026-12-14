@@ -1,19 +1,24 @@
 import { useEffect, useState } from 'react'
-import { History, LoaderCircle, RefreshCw, SlidersHorizontal } from 'lucide-react'
+import { History, LoaderCircle, Pause, Play, RefreshCw, SlidersHorizontal } from './Icons.jsx'
 import { fetchAgentRuns, supportsAutopilot, supportsOutreach, updateAgentSettings } from './backend.js'
 import { DateTime, StatusBadge } from './DashboardDisplay.jsx'
 
 function AgentSettings({ profile, profilePending, profileError, refreshProfile, onProfileSaved }) {
   const [edits, setEdits] = useState({})
   const [saving, setSaving] = useState(false)
+  const [savingAgent, setSavingAgent] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const phase1 = supportsAutopilot(profile)
   const phase2 = supportsOutreach(profile)
+  const autoSendAvailable = Boolean(profile && Object.hasOwn(profile, 'auto_send'))
+  const agentRunning = profile?.is_active === true
+  const accountRestricted = ['unpaid', 'suspended'].includes(profile?.account_status)
+  const activationBlocked = accountRestricted || profile?.account_status === 'pending_approval' || profile?.agent_activation_pending
   const original = profile && {
-    is_active: profile.is_active === true,
-    min_match_score: profile.min_match_score ?? 60,
+    min_match_score: profile.min_match_score ?? 30,
     daily_email_limit: profile.daily_email_limit ?? 15,
+    ...(autoSendAvailable && { auto_send: profile.auto_send === true }),
     ...(phase1 && {
       auto_apply_enabled: profile.auto_apply_enabled === true,
       auto_apply_min_score: profile.auto_apply_min_score ?? 75,
@@ -34,9 +39,26 @@ function AgentSettings({ profile, profilePending, profileError, refreshProfile, 
     setError('')
   }
 
+  async function toggleAgent() {
+    if (!profile || profilePending || saving || savingAgent || activationBlocked) return
+    const next = !agentRunning
+    setSavingAgent(true)
+    setNotice('')
+    setError('')
+    try {
+      const saved = await updateAgentSettings(profile.id, { is_active: next })
+      onProfileSaved(saved)
+      setNotice(next ? 'Agent started.' : 'Agent paused.')
+    } catch (failure) {
+      setError(failure.message || 'Could not update your agent. Please try again.')
+    } finally {
+      setSavingAgent(false)
+    }
+  }
+
   async function submit(event) {
     event.preventDefault()
-    if (!profile || saving || !dirty) return
+    if (!profile || saving || savingAgent || !dirty) return
     const score = Number(values.min_match_score)
     const limit = Number(values.daily_email_limit)
     if (values.min_match_score === '' || !Number.isInteger(score) || score < 0 || score > 100 ||
@@ -103,19 +125,23 @@ function AgentSettings({ profile, profilePending, profileError, refreshProfile, 
       </div>}
       {profilePending && !profile && <p className="loading-state muted" role="status"><LoaderCircle size={17} className="animate-spin" aria-hidden="true" /> Loading settings…</p>}
       {profile && (
-        <form className="settings-form" onSubmit={submit} aria-busy={saving}>
+        <form className="settings-form" onSubmit={submit} aria-busy={saving || savingAgent}>
           <div className="switch-row">
             <div>
-              <span className="switch-title">Agent status</span>
-              <span className="switch-current">{values.is_active ? 'Agent Active' : 'Paused'}</span>
+              <span className="switch-title">AI Agent</span>
+              <span className="switch-current">{agentRunning ? 'Running' : 'Paused'}</span>
             </div>
-            <button className="agent-switch" type="button" role="switch" aria-label="Agent active"
-              aria-checked={values.is_active} disabled={saving || profilePending}
-              onClick={() => change('is_active', !values.is_active)}><span /></button>
+            <button className={agentRunning ? 'button button-secondary' : 'button button-primary'}
+              type="button" disabled={saving || savingAgent || profilePending || activationBlocked}
+              onClick={() => void toggleAgent()}>
+              {savingAgent ? <LoaderCircle size={16} className="animate-spin" aria-hidden="true" />
+                : agentRunning ? <Pause size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
+              {savingAgent ? (agentRunning ? 'Pausing…' : 'Starting…') : (agentRunning ? 'Pause Agent' : 'Start Agent')}
+            </button>
           </div>
           <div className="settings-numbers">
             <label className="field">
-              <span>Min. match score</span>
+              <span>Minimum score for review</span>
               <input type="number" name="min_match_score" min="0" max="100" step="1" required value={values.min_match_score}
                 disabled={saving} onChange={(event) => change('min_match_score', event.target.value === '' ? '' : event.target.valueAsNumber)} />
             </label>
@@ -144,6 +170,16 @@ function AgentSettings({ profile, profilePending, profileError, refreshProfile, 
               </label>
             </>
           ) : <p className="muted text-sm">Apply the Phase 1 database migration to enable Full Autopilot.</p>}
+          <div className="switch-row">
+            <div>
+              <span className="switch-title">Auto-Send (Skip manual approval)</span>
+              <span className="switch-current">{autoSendAvailable ? values.auto_send ? 'Enabled' : 'Off' : 'Unavailable'}</span>
+              <p className="muted text-sm">Queues new matches that meet your minimum score and have a contact email from the listing. Listings that need review stay pending.</p>
+            </div>
+            <button className="agent-switch" type="button" role="switch" aria-label="Auto-Send (Skip manual approval)"
+              aria-checked={values.auto_send === true} disabled={saving || profilePending || !autoSendAvailable}
+              onClick={() => change('auto_send', !values.auto_send)}><span /></button>
+          </div>
           {phase2 ? (
             <>
               <fieldset className="settings-form outreach-settings">
@@ -187,7 +223,7 @@ function AgentSettings({ profile, profilePending, profileError, refreshProfile, 
           ) : <p className="muted text-sm">Apply the Phase 2 database migration to enable outreach and follow-up settings.</p>}
           {error && <p className="notice notice-error" role="alert">{error}</p>}
           {notice && <p className="notice notice-success" role="status">{notice}</p>}
-          <button className="button button-primary" type="submit" disabled={!dirty || saving || profilePending}>
+          <button className="button button-primary" type="submit" disabled={!dirty || saving || savingAgent || profilePending}>
             {saving ? 'Saving settings…' : 'Save settings'}
           </button>
         </form>

@@ -678,6 +678,40 @@ button:not(:disabled), a, label[for="cv"] {
 .run-table th { color: #c9c4de; font-weight: 650; background: var(--surface-deep); }
 .run-table td { border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 
+.admin-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8.75rem, 1fr));
+  gap: .75rem;
+}
+.admin-summary .card { padding: .9rem 1rem; }
+.admin-summary dd { font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.admin-filters { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+.admin-filters .field:first-child { flex: 1 1 16rem; max-width: 26rem; }
+.admin-filters select, .admin-dialog select {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: .55rem .75rem;
+  border: 1px solid var(--line);
+  border-radius: .6rem;
+  color: var(--ink);
+  background: var(--surface-deep);
+}
+.admin-search { position: relative; }
+.admin-search svg { position: absolute; inset: 50% auto auto .75rem; transform: translateY(-50%); pointer-events: none; }
+.admin-search input { width: 100%; padding-inline-start: 2.2rem; }
+.admin-table td:first-child { min-width: 12rem; max-width: 20rem; white-space: normal; overflow-wrap: anywhere; }
+.admin-table .job-card-links { flex-wrap: nowrap; }
+.admin-dialog {
+  width: min(29rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  margin: auto;
+  overflow: auto;
+  color: var(--ink);
+}
+.admin-dialog h3 { font-size: 1.2rem; font-weight: 700; }
+.admin-dialog::backdrop { background: #090811bd; }
+.admin-delete { color: #ffcad9; }
+
 @media (max-width: 960px) {
   .agent-control-grid { grid-template-columns: minmax(0, 1fr); }
 }
